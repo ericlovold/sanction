@@ -83,12 +83,13 @@ async function logTokens(wallet: TestWallet, cost = 1) {
 
 const gatewayBody = { model: "claude-sonnet-5", max_tokens: 1000, messages: [{ role: "user", content: "hi" }] }
 
-async function gatewayRequest(wallet: TestWallet, stream = false) {
+async function gatewayRequest(wallet: TestWallet, stream = false, runId?: string) {
   const { POST } = await import("@/app/api/gateway/[provider]/[...path]/route")
   return POST(new NextRequest("https://test.local/api/gateway/anthropic/v1/messages", {
     method: "POST",
     headers: {
       "content-type": "application/json", "x-sanction-key": wallet.key,
+      ...(runId ? { "x-sanction-run-id": runId } : {}),
       "x-api-key": "test-provider-key", "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify({ ...gatewayBody, ...(stream ? { stream: true } : {}) }),
@@ -167,6 +168,81 @@ describe.skipIf(!run)("gateway reservations (Postgres)", () => {
     await db.policy.deleteMany({ where: { walletId: scope } })
     for (const id of [...wallets].reverse()) await db.wallet.delete({ where: { id } })
     wallets.length = 0
+  })
+
+  it("attributes a metered call and a subsequent budget refusal to the same run", async () => {
+    const { GET } = await import("@/app/api/v1/gateway/runs/[runId]/route")
+    const wallet = await makeWallet()
+    const runId = randomUUID()
+    const provider = vi.fn(async () => Response.json({
+      model: gatewayBody.model, usage: { input_tokens: 100, output_tokens: 20 },
+    }))
+    vi.stubGlobal("fetch", provider)
+    expect((await gatewayRequest(wallet, false, runId)).status).toBe(200)
+    await db.agent.update({ where: { id: wallet.agent.id }, data: { dailyTokenBudgetUsd: 0 } })
+    expect((await gatewayRequest(wallet, false, runId)).status).toBe(402)
+    expect(provider).toHaveBeenCalledTimes(1)
+    const receipt = await GET(new NextRequest(`https://test.local/api/v1/gateway/runs/${runId}`, {
+      headers: { "x-api-key": wallet.key },
+    }), { params: Promise.resolve({ runId }) })
+    const [log] = await logs([wallet.id])
+    expect(log.costUsd).toBeGreaterThan(0)
+    expect(await receipt.json()).toMatchObject({ run_id: runId, recorded_cost_usd: log.costUsd,
+      accounting_complete: true, reservations: { settled: 1 }, budget_denials: 1 })
+  })
+
+  it("returns only gateway evidence for the authenticated agent and requested run", async () => {
+    const { GET } = await import("@/app/api/v1/gateway/runs/[runId]/route")
+    const wallet = await makeWallet({ daily: 1_000 })
+    const runId = randomUUID()
+    const otherId = randomUUID()
+    const siblingKey = generateApiKey()
+    await db.agent.create({ data: {
+      walletId: wallet.id, name: "sibling", apiKeyHash: siblingKey.hash, apiKeyPrefix: siblingKey.prefix,
+    } })
+    const read = (key: string, id: string = runId) => GET(new NextRequest(`https://test.local/api/v1/gateway/runs/${id}`, {
+      headers: { "x-api-key": key },
+    }), { params: Promise.resolve({ runId: id }) })
+    const reserveRun = (reservedUsd: number, id = runId) =>
+      reserveGatewayBudget(wallet.agent, { provider: "anthropic", model, reservedUsd, runId: id })
+    expect((await read("")).status).toBe(401)
+    expect((await read(wallet.key, "invalid")).status).toBe(400)
+    expect((await read(wallet.key)).status).toBe(404)
+
+    const settled = await reserveRun(2)
+    expect(await (await read(wallet.key)).json()).toMatchObject({
+      recorded_cost_usd: null, accounting_complete: false, reservations: { pending: 1 },
+    })
+    await resolveGatewayBudget(settled.reservationId!, dollarUsage, true)
+    const partial = await reserveRun(3)
+    await resolveGatewayBudget(partial.reservationId!, dollarUsage, false)
+    const released = await reserveRun(1)
+    await releaseGatewayBudget(released.reservationId!)
+    expect((await reserveRun(20)).decisionId).toBeTruthy()
+
+    // Self-reports, distinct runs, and generic policy denials have no bearing on this receipt.
+    expect((await logTokens(wallet, 1)).ok).toBe(true)
+    await reserveRun(1, otherId)
+    await db.authorizationRequest.create({ data: {
+      runId, agentId: wallet.agent.id, kind: "tool", action: "invoke", amountUsd: 0,
+      merchant: "fixture", category: "gateway", status: "denied",
+    } })
+    const mixed = await read(wallet.key)
+    expect(mixed.headers.get("cache-control")).toBe("no-store")
+    expect(await mixed.json()).toEqual({
+      run_id: runId, recorded_cost_usd: 2, accounting_complete: false,
+      reservations: { settled: 1, pending: 0, uncertain: 1, released: 1 }, budget_denials: 1,
+    })
+    expect(await (await read(siblingKey.raw)).json()).toMatchObject({ code: "GATEWAY_RUN_NOT_FOUND" })
+    await resolveGatewayBudget(partial.reservationId!, dollarUsage, true)
+    expect(await (await read(wallet.key)).json()).toMatchObject({ recorded_cost_usd: 2, accounting_complete: true })
+
+    const denialOnly = randomUUID()
+    expect((await reserveRun(20, denialOnly)).decisionId).toBeTruthy()
+    expect(await (await read(wallet.key, denialOnly)).json()).toEqual({
+      run_id: denialOnly, recorded_cost_usd: 0, accounting_complete: true,
+      reservations: { settled: 0, pending: 0, uncertain: 0, released: 0 }, budget_denials: 1,
+    })
   })
 
   it("drains concurrent fixture writes before surfacing an earlier rejection", async () => {

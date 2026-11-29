@@ -1712,6 +1712,21 @@ export const spec = {
         },
       },
     },
+    "/gateway/runs/{runId}": {
+      get: {
+        operationId: "getGatewayRunReceipt",
+        summary: "Read recorded gateway costs and budget denials for one run",
+        description: "Returns accounting evidence for metered calls tagged with this run ID by the authenticated agent. Launcher completion is tracked separately.",
+        security: [{ AgentApiKey: [] }],
+        parameters: [{ name: "runId", in: "path", required: true, schema: { type: "string", format: "uuid" }, description: "Lowercase UUIDv4 supplied in x-sanction-run-id." }],
+        responses: {
+          "200": { description: "Recorded cost in USD (nullable), accounting completeness, reservation counts by state, and recorded budget denial count." },
+          "400": { description: "Invalid run ID" },
+          "401": { description: "Agent authentication failed" },
+          "404": { description: "No matching gateway evidence for this agent" },
+        },
+      },
+    },
     "/tokens": {
       post: {
         operationId: "logTokenUsage",
