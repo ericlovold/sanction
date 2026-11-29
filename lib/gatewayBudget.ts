@@ -14,12 +14,13 @@ export type GatewayBudgetAgent = {
   wallet: { policy: { dailyTokenBudgetUsd: number; monthlyTokenBudgetUsd?: number | null } | null }
 }
 
-export type GatewayReservationInput = { provider: string; model: string; reservedUsd: number }
+export type GatewayReservationInput = { provider: string; model: string; reservedUsd: number; runId?: string }
 export type GatewayReservationVerdict = TokenBudgetVerdict & { reservationId?: string; decisionId?: string }
 export type GatewayBudgetDenialInput = {
   provider: string
   model?: string
   path?: string
+  runId?: string
   requestedUsd?: number
   verdict: TokenBudgetVerdict
 }
@@ -310,6 +311,7 @@ export async function recordGatewayBudgetDenial(
   const receipt = await tx.authorizationRequest.create({
     data: {
       agentId: agent.id,
+      runId: input.runId,
       kind: "tool",
       action: "invoke",
       amountUsd: 0,
@@ -350,7 +352,7 @@ export async function reserveGatewayBudget(agent: GatewayBudgetAgent, input: Gat
     const verdict = await checkBudget(tx, current, reservedUsd, chain, now)
     if (verdict.exhausted) {
       const decisionId = await recordGatewayBudgetDenial(current, {
-        provider: input.provider, model: input.model, requestedUsd: reservedUsd, verdict,
+        provider: input.provider, model: input.model, runId: input.runId, requestedUsd: reservedUsd, verdict,
       }, tx)
       return { ...verdict, decisionId }
     }
