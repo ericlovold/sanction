@@ -22,6 +22,7 @@ vi.mock("next/server", async (orig) => {
 vi.mock("@/lib/webhooks", () => ({ deliverEvent: vi.fn(async () => {}), APPROVE_URL: "https://test.local/approve", approveUrlFor: (id?: string) => `https://test.local/approve${id ? `?review=${encodeURIComponent(id)}` : ""}` }))
 
 import { resolveApproval, listPendingApprovals } from "../lib/approvals"
+import { decisionCode } from "../lib/decisions"
 
 const WID = "wallet_1"
 const AID = "agent_1"
@@ -89,6 +90,29 @@ describe("resolveApproval — the owner decision", () => {
     expect(dbMock.authorizationRequest.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "denied" }) }),
     )
+  })
+
+  it("reject with a typed note: the request stores it marked, the approval keeps it as typed", async () => {
+    dbMock.pendingApproval.findFirst.mockResolvedValue(pendingApproval())
+    dbMock.pendingApproval.findUnique.mockResolvedValue({ ...pendingApproval(), status: "denied", resolvedAt: new Date(), resolutionNote: "Category looks wrong" })
+    const result = await resolveApproval(WID, "pa_1", "reject", "  Category looks wrong  ", "reviewer@example.com")
+    expect(result.ok).toBe(true)
+    // The approval record: the reviewer's own words.
+    expect(dbMock.pendingApproval.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "denied", resolutionNote: "Category looks wrong" }) }),
+    )
+    // The request's decisionNote: marked, so replay derives ESCALATION_REJECTED
+    // instead of string-matching "Category…" into CATEGORY_BLOCKED.
+    const stored = dbMock.authorizationRequest.updateMany.mock.calls[0][0].data.decisionNote
+    expect(stored).toBe("Rejected by reviewer: Category looks wrong")
+    expect(decisionCode("denied", stored)).toBe("ESCALATION_REJECTED")
+  })
+
+  it("approve with a typed note still stores the note as typed", async () => {
+    dbMock.pendingApproval.findFirst.mockResolvedValue(pendingApproval())
+    dbMock.pendingApproval.findUnique.mockResolvedValue({ ...pendingApproval(), status: "approved", resolvedAt: new Date(), resolutionNote: "Looks safe" })
+    await resolveApproval(WID, "pa_1", "approve", "Looks safe")
+    expect(dbMock.authorizationRequest.updateMany.mock.calls[0][0].data.decisionNote).toBe("Looks safe")
   })
 
   it("finds the approval by source request_id too (legacy clients)", async () => {
@@ -213,6 +237,17 @@ describe("resolveApproval — legacy fallback (no PendingApproval row)", () => {
     dbMock.authorizationRequest.updateMany.mockResolvedValueOnce({ count: 0 })
     const result = await resolveApproval(WID, "req_x", "reject")
     expect(result).toMatchObject({ ok: false, status: 409 })
+  })
+
+  it("rejecting a legacy request with a typed note stores it marked", async () => {
+    dbMock.authorizationRequest.findUnique
+      .mockResolvedValueOnce({ id: "req_x", status: "escalated", agent: { walletId: WID, name: "tenet" }, amountUsd: 60, merchant: "Vendor" })
+      .mockResolvedValueOnce({ id: "req_x", status: "denied", decidedAt: new Date(), decisionNote: "Rejected by reviewer: Exceeds per-transaction sanity", amountUsd: 60, merchant: "Vendor" })
+    const result = await resolveApproval(WID, "req_x", "reject", "Exceeds per-transaction sanity")
+    expect(result).toMatchObject({ ok: true, status: 200 })
+    const stored = dbMock.authorizationRequest.updateMany.mock.calls[0][0].data.decisionNote
+    expect(stored).toBe("Rejected by reviewer: Exceeds per-transaction sanity")
+    expect(decisionCode("denied", stored)).toBe("ESCALATION_REJECTED")
   })
 })
 

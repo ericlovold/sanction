@@ -1,4 +1,4 @@
-import type { DecisionCode } from "@/lib/decisions"
+import { REMEDIATION, type DecisionCode } from "@/lib/decisions"
 import { evaluate } from "@/lib/evaluation"
 import { TOOL_RULES, type ToolContext } from "@/lib/rules/tool"
 
@@ -7,14 +7,15 @@ import { TOOL_RULES, type ToolContext } from "@/lib/rules/tool"
 
 export type ToolDecisionCode = "TOOL_BLOCKED" | "TOOL_NOT_ALLOWED" | "TOOL_ESCALATION_REQUIRED" | "TOOL_CONDITION_BLOCKED" | "TOOL_CONDITION_ESCALATION_REQUIRED"
 
+// The strings live in lib/decisions.ts (REMEDIATION) beside the note → code
+// mapping that replays these codes, so a fresh decision and its replay can't
+// hand out different hints.
 export const TOOL_REMEDIATION: Record<ToolDecisionCode, string> = {
-  TOOL_BLOCKED: "This tool is on the wallet's blocked list. Use an allowed tool or ask the owner to unblock it.",
-  TOOL_NOT_ALLOWED: "This tool is not on the wallet's allow-list. Ask the owner to add it, or use an allowed tool.",
-  TOOL_ESCALATION_REQUIRED: "This tool requires human approval. Wait for human review, then check the request status once.",
-  TOOL_CONDITION_BLOCKED:
-    "A conditional rule blocks this tool right now (time window or usage threshold). Retry when the condition clears, or ask the owner to adjust it.",
-  TOOL_CONDITION_ESCALATION_REQUIRED:
-    "A conditional rule requires human approval right now (time window or usage threshold). Wait for human review, then check the request status once.",
+  TOOL_BLOCKED: REMEDIATION.TOOL_BLOCKED,
+  TOOL_NOT_ALLOWED: REMEDIATION.TOOL_NOT_ALLOWED,
+  TOOL_ESCALATION_REQUIRED: REMEDIATION.TOOL_ESCALATION_REQUIRED,
+  TOOL_CONDITION_BLOCKED: REMEDIATION.TOOL_CONDITION_BLOCKED,
+  TOOL_CONDITION_ESCALATION_REQUIRED: REMEDIATION.TOOL_CONDITION_ESCALATION_REQUIRED,
 }
 
 // Failed tool-grant redemption is terminal; recovery requires owner review.

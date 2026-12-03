@@ -127,6 +127,7 @@ const REASONS: Record<string, string> = {
   NO_POLICY: "no policy on its wallet",
   WALLET_FROZEN: "a frozen wallet",
   ESCALATION_TIMED_OUT: "nobody answered in time",
+  ESCALATION_REJECTED: "a reviewer said no",
 }
 
 export function denialReason(code: string): string {
