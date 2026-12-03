@@ -38,6 +38,10 @@ export default async function TeamPage() {
   ])
 
   const isOwner = view.role === "owner"
+  // The signed-out demo renders a real wallet to anyone who opens the page.
+  // The people on it are not part of the demo: show who holds which role,
+  // never their addresses. Signed-in views are unchanged.
+  const isDemo = !view.isSession
 
   return (
     <div className="mx-auto min-h-screen max-w-4xl space-y-6 p-6">
@@ -54,7 +58,7 @@ export default async function TeamPage() {
           <div className="divide-y divide-border">
             <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-foreground">{wallet?.ownerEmail}</p>
+                <p className="truncate text-sm font-medium text-foreground">{isDemo ? "Workspace owner" : wallet?.ownerEmail}</p>
                 <p className="text-xs text-muted-foreground">Wallet owner — created this workspace</p>
               </div>
               <span className="shrink-0 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
@@ -64,10 +68,10 @@ export default async function TeamPage() {
 
             {members.length === 0 && <p className="py-4 text-sm text-muted-foreground">No team members invited yet.</p>}
 
-            {members.map((m) => (
+            {members.map((m, i) => (
               <div key={m.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-foreground">{m.email}</p>
+                  <p className="truncate text-sm font-medium text-foreground">{isDemo ? `Team member ${i + 1}` : m.email}</p>
                   <p className="text-xs text-muted-foreground">
                     {m.status === "pending" ? "Invited — waiting to accept" : `${ROLE_LABEL[m.role] ?? m.role}`}
                   </p>
