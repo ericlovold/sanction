@@ -38,7 +38,7 @@ export const spec = {
           action: { type: "string", enum: ["purchase", "subscribe", "transfer"], description: "Type of spend action the agent wants to perform" },
           amount_usd: { type: "number", minimum: 0.01, description: "Amount in US dollars" },
           merchant: { type: "string", description: "Vendor or service name" },
-          category: { type: "string", description: "Spend category (e.g. software, services, research, infrastructure)" },
+          category: { type: "string", description: "Spend category (e.g. software, services, research, infrastructure). Case-insensitive: trimmed and lowercased before policy is evaluated, and recorded that way." },
           description: { type: "string", description: "Optional description of what this spend is for" },
           tags: {
             type: "object",
@@ -240,7 +240,7 @@ export const spec = {
           quantity: { type: "integer", minimum: 1, description: "Number of units to provision" },
           unit_price_usd: { type: "number", minimum: 0.01, description: "Optional per-unit price; when supplied, quantity × unit_price_usd must equal amount_usd" },
           amount_usd: { type: "number", minimum: 0.01, description: "Total amount in US dollars" },
-          category: { type: "string", description: "Spend category (shares the wallet's category governance and daily budget)" },
+          category: { type: "string", description: "Spend category (shares the wallet's category governance and daily budget). Case-insensitive: trimmed and lowercased before policy is evaluated, and recorded that way." },
           description: { type: "string", description: "Optional description of what this provision is for" },
           grant_id: {
             type: "string",

@@ -9,6 +9,7 @@ import { APPEALABLE_DENIALS, decisionEvidence, limitFromDecision } from "@/lib/e
 import { accessRequestOffer, publicOrigin } from "@/lib/authzen"
 import { evaluate } from "@/lib/evaluation"
 import { SPEND_STATELESS, SPEND_STATEFUL, type SpendContext } from "@/lib/rules/spend"
+import { categoryName } from "@/lib/category"
 import { deliverEvent, approveUrlFor } from "@/lib/webhooks"
 import { sendEscalationEmail } from "@/lib/email"
 import { verifyExecutionJWT } from "@/lib/jwt"
@@ -38,7 +39,9 @@ const schema = z.object({
   action: z.enum(["purchase", "subscribe", "transfer"]),
   amount_usd: z.number().positive(),
   merchant: z.string(),
-  category: z.string(),
+  // Normalised exactly like the policy lists it is compared against
+  // (lib/category.ts) — a category is a case-insensitive label.
+  category: categoryName,
   description: z.string().optional(),
   grant_id: z.string().optional(),
   // Attribution tags (e.g. {channel: "paid-media", play: "d2c-search"}): stored
