@@ -1,10 +1,18 @@
 #!/usr/bin/env node
 // Temporary fix for @better-auth/oauth-provider: check refresh-token ownership
 // BEFORE invalidating a revoked token's family. Reviewed versions: 1.7.18
-// (2026-11-17) and 1.7.22 (2026-11-18, revokeRefreshToken byte-identical to
-// 1.7.18). 1.7.25 still has the same ordering. Keep the provider's
-// authentication, decoding and same-client replay handling intact; do not
-// replace the endpoint.
+// (2026-11-17), 1.7.22 (2026-11-18, revokeRefreshToken byte-identical to
+// 1.7.18) and 1.7.28 (2026-12-03). Keep the provider's authentication,
+// decoding and same-client replay handling intact; do not replace the endpoint.
+//
+// Upstream 1.7.26 (better-auth#12724) fixed the destructive half: the revoked
+// branch now invalidates the family only when the caller owns the token. It
+// kept the ordering on purpose, so a non-owner presenting a revoked token
+// still gets a 400 where an active one gets an empty 200. From 1.7.26 on this
+// patch only closes that difference, and upstream's own ownership test inside
+// the revoked branch becomes always-true. That PR says `next` (1.8) already
+// checks ownership first; 1.8 restructures this code and is not reviewed here.
+//
 // Remove this patch only after the real-provider revocation DB tests pass on a
 // reviewed upstream fix. Unexpected versions/content must fail install/build.
 import { createHash } from "node:crypto"
@@ -24,6 +32,10 @@ const reviewed = {
   "1.7.22": {
     original: "b624c268c0ae186a2669e6df0d858bf3813355941c907f4db1192e0008bc9dfa",
     patched: "91efc21d407bfd0e8c3874e22c39314eae2bd770525984ea44a4fdda16f704a9",
+  },
+  "1.7.28": {
+    original: "28194b8b3e29487672211732927e30dc1721d2ad11686d3a500e69597a86354b",
+    patched: "4e4984db4e7b289202926d3076ac76b00a18f33615e139c454794e23ff0281d0",
   },
 }
 const digest = source => createHash("sha256").update(source).digest("hex")
