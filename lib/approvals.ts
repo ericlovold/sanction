@@ -2,6 +2,7 @@ import { sealToolRequest } from "./toolRequest"
 import { after } from "next/server"
 import { db } from "./db"
 import { deliverEvent } from "./webhooks"
+import { humanRejectionNote } from "./decisions"
 
 export type ApprovalDecision = "approve" | "reject"
 
@@ -346,7 +347,16 @@ export async function resolveApproval(
 
     const request =
       approval.sourceType === SOURCE_AUTHORIZATION_REQUEST && approval.sourceId
-        ? await settleSourceAuthorization(client, approval.sourceId, requestStatus, resolvedAt, resolutionNote)
+        ? await settleSourceAuthorization(
+            client,
+            approval.sourceId,
+            requestStatus,
+            resolvedAt,
+            // The request's decisionNote is what replay derives the reason code
+            // from, so a rejection is stored in its marked form there. The
+            // approval's own resolutionNote keeps the reviewer's words as typed.
+            decision === "reject" ? humanRejectionNote(note, resolvedBy) : resolutionNote,
+          )
         : null
 
     return { ok: true as const, approval: updatedApproval, grant, request }
@@ -408,7 +418,7 @@ async function resolveLegacyAuthorizationRequest(
 
   const walletId = reqRow.agent.walletId
   const status = decision === "approve" ? "approved" : "denied"
-  const decisionNote = note?.trim() || (decision === "approve" ? `Approved by ${resolvedBy}` : `Rejected by ${resolvedBy}`)
+  const decisionNote = decision === "approve" ? note?.trim() || `Approved by ${resolvedBy}` : humanRejectionNote(note, resolvedBy)
 
   // Guarded on status: a concurrent approve/deny race has exactly one winner.
   const res = await db.authorizationRequest.updateMany({

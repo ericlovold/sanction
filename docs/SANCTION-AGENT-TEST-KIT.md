@@ -320,6 +320,6 @@ TOP 3 THINGS TO FIX:
 | POST | `/credentials/inject` | `x-api-key` | Get a scoped exec token for a credential |
 | POST | `/exec` / `/exec/revoke` | Bearer | Use / revoke a 15-min execution token |
 
-**Decision codes:** `ESCALATION_REQUIRED`, `ESCALATION_TIMED_OUT`, `NO_POLICY`,
+**Decision codes:** `ESCALATION_REQUIRED`, `ESCALATION_TIMED_OUT`, `ESCALATION_REJECTED`, `NO_POLICY`,
 `CATEGORY_BLOCKED`, `CATEGORY_NOT_ALLOWED`, `PER_TXN_LIMIT`, `DAILY_BUDGET_EXCEEDED`,
 `POLICY_DENIED`. Approvals (incl. timeout-approve) return no code.
