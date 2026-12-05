@@ -11,6 +11,7 @@ import { accessRequestOffer, publicOrigin } from "@/lib/authzen"
 import { evaluate } from "@/lib/evaluation"
 import { PROVISION_STATELESS, PROVISION_STATEFUL, type ProvisionContext } from "@/lib/rules/provision"
 import type { SpendContext } from "@/lib/rules/spend"
+import { categoryName } from "@/lib/category"
 import { deliverEvent, approveUrlFor } from "@/lib/webhooks"
 import { sendEscalationEmail } from "@/lib/email"
 import { verifyExecutionJWT } from "@/lib/jwt"
@@ -43,7 +44,7 @@ const schema = z.object({
   quantity: z.number().int().positive(),
   unit_price_usd: z.number().positive().optional(),
   amount_usd: z.number().positive(), // total
-  category: z.string(),
+  category: categoryName, // normalised like the policy lists (lib/category.ts)
   description: z.string().optional(),
   grant_id: z.string().optional(),
 })

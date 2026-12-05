@@ -199,6 +199,22 @@ describe("resource.type = spend", () => {
     expect((await res.json()).context.code).toBe("CATEGORY_BLOCKED")
   })
 
+  it.each(["Gambling", "  gambling  "])("denies category %j against a lowercase blocklist", async (category) => {
+    const res = await evaluation(req("/access/v1/evaluation", spend(5, { category })))
+    const body = await res.json()
+    expect(body.decision).toBe(false)
+    expect(body.context.code).toBe("CATEGORY_BLOCKED")
+  })
+
+  it.each(["Software", "  software  "])("allows category %j against a lowercase allow-list", async (category) => {
+    dbMock.agent.findUnique.mockResolvedValue({
+      ...AGENT,
+      wallet: { ...AGENT.wallet, policy: { ...POLICY, allowedCategories: ["software"] } },
+    })
+    const res = await evaluation(req("/access/v1/evaluation", spend(5, { category })))
+    expect((await res.json()).decision).toBe(true)
+  })
+
   it("denies when live daily spend state exhausts the budget", async () => {
     // Same value for the daily and monthly reads — order-independent.
     dbMock.authorizationRequest.aggregate.mockResolvedValue({ _sum: { amountUsd: 9_999 } })
