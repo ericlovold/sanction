@@ -1,4 +1,5 @@
 import { dailyPace } from "@/lib/burn"
+import { normalizeCategory } from "@/lib/category"
 import { fmtUsd } from "@/lib/format"
 
 // Pure view logic for the Spend page: no IO, so it unit-tests without a
@@ -108,6 +109,35 @@ export function closestToLimit(
 export function shares(amounts: number[]): number[] {
   const max = Math.max(0, ...amounts)
   return amounts.map((amount) => (max > 0 ? Math.max(0, amount) / max : 0))
+}
+
+/** One Prisma groupBy row for approved spend by the stored category string. */
+export type CategorySpendRow = {
+  category: string
+  _sum: { amountUsd: number | null }
+  _count: number
+}
+
+// Prisma groups on the stored string, so a row recorded as `Compute` before
+// categories were normalised stays a separate bucket from `compute`. Fold
+// with the same normaliser the write path uses (lib/category.ts). The rows
+// stay as stored; only the view merges them.
+export function foldCategorySpend(rows: CategorySpendRow[]): CategorySpendRow[] {
+  const merged = new Map<string, { amountUsd: number; count: number }>()
+  for (const row of rows) {
+    const category = normalizeCategory(row.category)
+    const cur = merged.get(category) ?? { amountUsd: 0, count: 0 }
+    cur.amountUsd += row._sum.amountUsd ?? 0
+    cur.count += row._count
+    merged.set(category, cur)
+  }
+  return [...merged.entries()]
+    .map(([category, { amountUsd, count }]) => ({
+      category,
+      _sum: { amountUsd },
+      _count: count,
+    }))
+    .sort((a, b) => (b._sum.amountUsd ?? 0) - (a._sum.amountUsd ?? 0) || a.category.localeCompare(b.category))
 }
 
 // Why a request was refused, in the words the Policy page uses. The machine
