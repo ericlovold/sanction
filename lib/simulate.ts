@@ -3,6 +3,7 @@ import { LADDERS, type DecisionEvidence, type EvidenceLadder } from "@/lib/evide
 import type { PolicyInput } from "@/lib/policy"
 import type { SpendContext } from "@/lib/rules/spend"
 import type { CapabilityContext } from "@/lib/capability"
+import { normalizeCategory } from "@/lib/category"
 
 // Retro-simulation (SIM-1): replay stored decision contexts under a candidate
 // policy. EVID-1 persisted the exact context each decision evaluated and the
@@ -51,6 +52,10 @@ export type BudgetState = { dailySpentUsd: number; monthlySpentUsd: number }
 
 function overlaySpend(ctx: Record<string, unknown>, p: PolicyInput, budget?: BudgetState): SpendContext {
   const o = { ...ctx } as SpendContext
+  // Contexts recorded before requests were normalised on entry hold the
+  // category as sent. A simulation asks what the engine would decide today,
+  // and today that request arrives normalised (lib/category.ts).
+  if (typeof o.category === "string") o.category = normalizeCategory(o.category)
   if (p.per_transaction_max_usd !== undefined) o.perTxnMaxCents = toCents(p.per_transaction_max_usd)
   if (p.daily_spend_budget_usd !== undefined) o.dailyBudgetCents = toCents(p.daily_spend_budget_usd)
   if (p.monthly_spend_budget_usd !== undefined) {

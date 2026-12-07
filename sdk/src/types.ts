@@ -37,6 +37,7 @@ export type DecisionStatus = "approved" | "denied" | "escalated" | "pending"
 export type DecisionCode =
   | "ESCALATION_REQUIRED"
   | "ESCALATION_TIMED_OUT"
+  | "ESCALATION_REJECTED"
   | "NO_POLICY"
   | "CATEGORY_BLOCKED"
   | "CATEGORY_NOT_ALLOWED"

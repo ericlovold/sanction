@@ -8,6 +8,7 @@ import { policyLayerChain, decideToolLayered, decideCapabilityLayered } from "@/
 import { CAPABILITY_REMEDIATION, type CapabilityDecisionCode } from "@/lib/capability"
 import { consumeSpendGrant, consumeProvisionGrant, consumeToolGrant, consumeCapabilityGrant, type GrantConsumeResult } from "@/lib/grants"
 import { APPEALABLE_DENIALS } from "@/lib/evidence"
+import { normalizeCategory } from "@/lib/category"
 import { cpoContext } from "@/lib/outcomes"
 import { freezeStateFromChain, frozenNote } from "@/lib/freeze"
 import {
@@ -186,6 +187,14 @@ function stringProp(props: Record<string, unknown>, key: string): string | undef
   return typeof v === "string" && v.length > 0 ? v : undefined
 }
 
+// The spend/provision category, normalised exactly like the native routes and
+// the policy lists (lib/category.ts). One reader for the evaluation path and
+// canonicalSarc, so the decision, the signed binding, and the redeemed grant
+// all see the same value.
+function categoryProp(props: Record<string, unknown>): string {
+  return normalizeCategory(stringProp(props, "category") ?? "general")
+}
+
 // Live budget state, read exactly like the ?simulate=true paths: the agent's
 // approved daily/monthly totals, plus the cost-per-outcome window so the PDP
 // throttles a breached ceiling identically to /authorize. The ancestor chain
@@ -332,7 +341,7 @@ export async function evaluateAuthZen(
       if (amountUsd === undefined || amountUsd <= 0) {
         throw new AuthZenBadRequest("spend evaluation requires a positive numeric amount_usd property")
       }
-      const category = stringProp(props, "category") ?? "general"
+      const category = categoryProp(props)
       const state = await readSpendState(agent)
       const decision = decidePolicy({
         amountUsd,
@@ -371,7 +380,7 @@ export async function evaluateAuthZen(
       ) {
         throw new AuthZenBadRequest("quantity × unit_price_usd must equal amount_usd")
       }
-      const category = stringProp(props, "category") ?? "general"
+      const category = categoryProp(props)
       const state = await readSpendState(agent)
       const decision = decideProvisionPolicy({
         amountUsd,
@@ -543,7 +552,7 @@ export function canonicalSarc(r: AuthZenRequest): CanonicalSarc {
         action: r.action.name,
         merchant: r.resource.id,
         amount_cents: Math.round(amountUsd * 100),
-        category: stringProp(props, "category") ?? "general",
+        category: categoryProp(props),
       }
     }
     case "provision": {
@@ -570,7 +579,7 @@ export function canonicalSarc(r: AuthZenRequest): CanonicalSarc {
         quantity: quantity ?? 1,
         unit_price_cents: unitPriceUsd !== undefined ? Math.round(unitPriceUsd * 100) : null,
         amount_cents: Math.round(amountUsd * 100),
-        category: stringProp(props, "category") ?? "general",
+        category: categoryProp(props),
       }
     }
     default:

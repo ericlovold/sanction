@@ -2,6 +2,7 @@ import { canonicalToolRequest, openToolRequest } from "./toolRequest"
 import type { db } from "./db"
 import { reserveCascadeDailySpend, type CascadeTx, type WalletBudgetNode } from "./cascadeBudget"
 import type { DecisionCode } from "./decisions"
+import { normalizeCategory } from "./category"
 
 export type GrantErrorCode = Extract<
   DecisionCode,
@@ -274,7 +275,7 @@ export function spendGrantMatches(resourceJson: unknown, request: SpendGrantRequ
     resource.action === request.action &&
     approvedAmount === request.amountCents &&
     resource.merchant === request.merchant &&
-    resource.category === request.category &&
+    categoryMatches(resource.category, request.category) &&
     approvedDescription === requestDescription
   )
 }
@@ -302,9 +303,16 @@ export function provisionGrantMatches(resourceJson: unknown, request: ProvisionG
     resource.line_item === request.lineItem &&
     resource.quantity === request.quantity &&
     approvedAmount === request.amountCents &&
-    resource.category === request.category &&
+    categoryMatches(resource.category, request.category) &&
     approvedDescription === requestDescription
   )
+}
+
+// Requests are normalised on entry (lib/category.ts); an approval recorded
+// before that carries the category as the agent sent it. Compare both sides
+// normalised so such an approval still redeems for the request it approved.
+function categoryMatches(approved: unknown, requested: string): boolean {
+  return typeof approved === "string" && normalizeCategory(approved) === normalizeCategory(requested)
 }
 
 function denyGrant(code: GrantErrorCode, status: 403 | 404 | 409, reason: string): GrantConsumeResult {

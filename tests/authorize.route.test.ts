@@ -155,6 +155,46 @@ describe("authorize — gates before the engine", () => {
     expect(body.status).toBe("denied")
     expect(body.code).toBe("CATEGORY_BLOCKED")
   })
+
+  // Policy stores categories trimmed + lowercased; the request is normalised
+  // the same way on entry, so casing or padding can't slip past a list.
+  it.each(["Gambling", "GAMBLING", "  gambling  ", " Gambling\t"])("denies %j against a lowercase blocklist", async (category) => {
+    const res = await authorize(req({ ...SPEND, category }))
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body.code).toBe("CATEGORY_BLOCKED")
+    expect(body.reason).toBe("Category 'gambling' is blocked")
+    // The row and its evidence carry the normalised category too.
+    const data = dbMock.authorizationRequest.create.mock.calls[0][0].data
+    expect(data.category).toBe("gambling")
+    expect(data.decisionContextJson.ctx.category).toBe("gambling")
+  })
+
+  it.each(["Software", "SOFTWARE", "  software  "])("allows %j against a lowercase allow-list", async (category) => {
+    dbMock.agent.findUnique.mockResolvedValue({
+      ...AGENT,
+      wallet: { ...AGENT.wallet, policy: { ...POLICY, allowedCategories: ["software"] } },
+    })
+    const res = await authorize(req({ ...SPEND, category }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ authorized: true, status: "approved" })
+  })
+
+  it("still denies a category that is not on the allow-list, whatever its casing", async () => {
+    dbMock.agent.findUnique.mockResolvedValue({
+      ...AGENT,
+      wallet: { ...AGENT.wallet, policy: { ...POLICY, allowedCategories: ["software"] } },
+    })
+    const res = await authorize(req({ ...SPEND, category: "Hardware" }))
+    expect(res.status).toBe(403)
+    expect((await res.json()).code).toBe("CATEGORY_NOT_ALLOWED")
+  })
+
+  it("simulate=true normalises the category the same way", async () => {
+    const res = await authorize(req({ ...SPEND, category: " Gambling " }, { simulate: true }))
+    expect(res.status).toBe(403)
+    expect((await res.json()).code).toBe("CATEGORY_BLOCKED")
+  })
 })
 
 describe("authorize — the spend ladder", () => {

@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { db } from "./db"
 import { MAX_CAPABILITY_RULES, MAX_CAPABILITY_PATTERN_LEN } from "./policyLimits"
+import { categoryName } from "./category"
 
 // Policy is stored in cents; the API and UI speak dollars. This module is the
 // single place that validates input, converts dollars -> cents, and writes —
@@ -8,7 +9,7 @@ import { MAX_CAPABILITY_RULES, MAX_CAPABILITY_PATTERN_LEN } from "./policyLimits
 // the two can never drift.
 
 const dollars = z.number().min(0).max(1_000_000)
-const categories = z.array(z.string().trim().toLowerCase().min(1).max(40)).max(50)
+const categories = z.array(categoryName.min(1).max(40)).max(50)
 // Tool names are case-sensitive and may be namespaced (e.g. github.create_deployment).
 const tools = z.array(z.string().trim().min(1).max(80)).max(200)
 const capabilityRules = z

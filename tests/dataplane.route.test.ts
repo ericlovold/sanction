@@ -227,6 +227,51 @@ describe("authorize/tool — tool governance", () => {
     expect(dbMock.authorizationRequest.create).not.toHaveBeenCalled()
   })
 
+  // The code is not stored: replay re-derives it from the persisted note. Run
+  // the real first call, feed the row it wrote back as the replay, and the two
+  // answers must agree — a tool allow-list denial used to come back as
+  // CATEGORY_NOT_ALLOWED and a blocked tool as POLICY_DENIED.
+  const hour = new Date().getUTCHours()
+  const elsewhere: [number, number] = [(hour + 2) % 24, (hour + 3) % 24] // a window the current hour is outside of
+  it.each([
+    ["TOOL_BLOCKED", {}, "shell.exec"],
+    ["TOOL_NOT_ALLOWED", { allowedTools: ["local.ollama"] }, "anthropic.messages"],
+    ["TOOL_CONDITION_BLOCKED", { toolConditions: [{ pattern: "deploy.*", effect: "block", when: { outside_hours_utc: elsewhere } }] }, "deploy.prod"],
+    ["TOOL_ESCALATION_REQUIRED", {}, "payments.charge"],
+    ["TOOL_CONDITION_ESCALATION_REQUIRED", { toolConditions: [{ pattern: "deploy.*", effect: "escalate", when: { outside_hours_utc: elsewhere } }] }, "deploy.prod"],
+  ])("an idempotent replay of %s returns the first call's code", async (code, policyOver, tool) => {
+    dbMock.agent.findUnique.mockResolvedValue({ ...AGENT, wallet: { ...AGENT.wallet, policy: { ...POLICY, ...policyOver } } })
+    dbMock.authorizationRequest.findUnique.mockResolvedValue(null)
+    dbMock.authorizationRequest.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: "req_rt", createdAt: new Date(), ...data }))
+    dbMock.pendingApproval.create.mockResolvedValue({ id: "pa_rt" })
+    const call = () => authorizeTool(req("POST", "/api/v1/authorize/tool", { headers: { ...agentH, "idempotency-key": "idem-rt" }, body: { tool } }))
+
+    const firstRes = await call()
+    const first = await firstRes.json()
+    expect(first.code).toBe(code)
+
+    const row = dbMock.authorizationRequest.create.mock.calls[0][0].data
+    dbMock.authorizationRequest.findUnique.mockResolvedValue({ id: "req_rt", ...row })
+    const replayRes = await call()
+    const replay = await replayRes.json()
+    expect(replayRes.status).toBe(firstRes.status)
+    expect(replay).toMatchObject({ status: first.status, code: first.code, remediation: first.remediation, reason: first.reason, request_id: "req_rt" })
+    expect(dbMock.authorizationRequest.create).toHaveBeenCalledOnce() // the replay decided nothing new
+  })
+
+  it("replays a human rejection as ESCALATION_REJECTED, whatever the reviewer typed", async () => {
+    dbMock.authorizationRequest.findUnique.mockResolvedValue({
+      id: "req_t1", status: "denied", decisionNote: "Rejected by reviewer: Category looks wrong for this tool",
+    })
+    const res = await authorizeTool(
+      req("POST", "/api/v1/authorize/tool", { headers: { ...agentH, "idempotency-key": "idem-t1" }, body: { tool: "payments.charge" } }),
+    )
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body).toMatchObject({ authorized: false, status: "denied", code: "ESCALATION_REJECTED", reason: "Rejected by reviewer: Category looks wrong for this tool" })
+    expect(body.remediation).toContain("human reviewer rejected")
+  })
+
   it.each(["Owner approved", "Grant consumed"])("approved replay is status-only: %s", async (decisionNote) => {
     dbMock.authorizationRequest.findUnique.mockResolvedValue({ id: "req_t1", status: "approved", decisionNote })
     const res = await authorizeTool(req("POST", "/api/v1/authorize/tool", { headers: { ...agentH, "idempotency-key": "idem" }, body: { tool: "shell.exec", arguments: { command: "changed" } } }))
@@ -706,7 +751,8 @@ describe("authorize/[id] — status polling stays inside the wallet", () => {
     expect(pending.code).toBe(evidence.code)
     dbMock.authorizationRequest.findUnique.mockResolvedValue({ ...ROW, kind: "tool", status: "denied", decisionNote: "Rejected by owner", decisionContextJson: evidence })
     const denied = await (await authStatus(req("GET", "/api/v1/authorize/req_1", { headers: agentH }), params)).json()
-    expect(denied).toMatchObject({ authorized: false, code: "POLICY_DENIED", reason: "Rejected by owner" })
+    expect(denied).toMatchObject({ authorized: false, code: "ESCALATION_REJECTED", reason: "Rejected by owner" })
+    expect(denied.remediation).toContain("human reviewer rejected")
   })
 
   it.each(["spend", "provision"])("keeps shared consumed-grant guidance for %s status", async kind => {

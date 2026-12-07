@@ -214,6 +214,25 @@ describe("provision route — resource gates (deny overrides, escalate short-cir
 })
 
 describe("provision route — the dollar ladder (shared with spend)", () => {
+  // A provision is spend: its category meets the same lowercase policy lists,
+  // so it is normalised on entry the same way (lib/category.ts).
+  it.each(["Gambling", "  gambling  "])("denies category %j against a lowercase blocklist", async (category) => {
+    const res = await provision(req({ ...SEATS, category }))
+    expect(res.status).toBe(403)
+    expect((await res.json()).code).toBe("CATEGORY_BLOCKED")
+    expect(dbMock.authorizationRequest.create.mock.calls[0][0].data.category).toBe("gambling")
+  })
+
+  it.each(["Software", "  software  "])("allows category %j against a lowercase allow-list", async (category) => {
+    dbMock.agent.findUnique.mockResolvedValue({
+      ...AGENT,
+      wallet: { ...AGENT.wallet, policy: { ...POLICY, allowedCategories: ["software"] } },
+    })
+    const res = await provision(req({ ...SEATS, category }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ authorized: true, status: "approved" })
+  })
+
   it("auto-approves under the floor and persists the approval with provision details", async () => {
     const res = await provision(req(SEATS)) // $5 < $10 floor
     expect(res.status).toBe(200)
