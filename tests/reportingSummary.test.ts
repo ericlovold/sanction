@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 // Console parity PR3: buildPeriodSummary — the reporting read model lifted out
 // of /api/v1/reporting/summary so the dashboard and the REST route share it.
 // The route tests prove the HTTP contract; these prove the extracted math
-// directly: the two date_trunc day-buckets merge, group_by=agent zeroes idle
+// directly: the two UTC day-buckets merge, group_by=agent zeroes idle
 // seats, and the totals fold.
 const { dbMock } = vi.hoisted(() => ({
   dbMock: {
@@ -51,8 +51,8 @@ describe("buildPeriodSummary", () => {
   it("merges the spend and token day-buckets, zero-filling the missing side", async () => {
     // $queryRaw is called twice in Promise.all order: spendDays, then tokenDays.
     dbMock.$queryRaw
-      .mockResolvedValueOnce([{ day: new Date("2026-07-01T00:00:00Z"), spend: 100, approved: 5, denied: 2, escalated: 1 }])
-      .mockResolvedValueOnce([{ day: new Date("2026-07-02T00:00:00Z"), cost: 3.5 }])
+      .mockResolvedValueOnce([{ day: "2026-07-01", spend: 100, approved: 5, denied: 2, escalated: 1 }])
+      .mockResolvedValueOnce([{ day: "2026-07-02", cost: 3.5 }])
     const s = await buildPeriodSummary("wallet_1", RANGE)
     expect(s.days).toEqual([
       { date: "2026-07-01", spend_usd: 100, approved: 5, denied: 2, escalated: 1, token_cost_usd: 0 },
