@@ -32,16 +32,19 @@ export default async function TeamPage() {
   const view = await getViewWallet()
   if (!view) return <NoWallet />
 
-  const [wallet, members] = await Promise.all([
-    db.wallet.findUnique({ where: { id: view.id }, select: { ownerEmail: true, mgmtKeyPrefix: true } }),
-    db.walletMember.findMany({ where: { walletId: view.id, status: { not: "revoked" } }, orderBy: { createdAt: "asc" } }),
-  ])
-
-  const isOwner = view.role === "owner"
   // The signed-out demo renders a real wallet to anyone who opens the page.
   // The people on it are not part of the demo: show who holds which role,
   // never their addresses. Signed-in views are unchanged.
   const isDemo = !view.isSession
+  // The management key card (and its prefix) is for the people who hold the key,
+  // so the demo view neither renders nor even reads it.
+
+  const [wallet, members] = await Promise.all([
+    db.wallet.findUnique({ where: { id: view.id }, select: { ownerEmail: true, mgmtKeyPrefix: !isDemo } }),
+    db.walletMember.findMany({ where: { walletId: view.id, status: { not: "revoked" } }, orderBy: { createdAt: "asc" } }),
+  ])
+
+  const isOwner = view.role === "owner"
 
   return (
     <div className="mx-auto min-h-screen max-w-4xl space-y-6 p-6">
@@ -124,7 +127,7 @@ export default async function TeamPage() {
 
       {/* The root credential — the sk_ key that authorizes the management
           plane. It lives with the humans who hold it; agent keys are on Seats. */}
-      <ManagementKeyCard prefix={wallet?.mgmtKeyPrefix ?? null} editable={hasRole(view.role, "owner")} />
+      {!isDemo && <ManagementKeyCard prefix={wallet?.mgmtKeyPrefix ?? null} editable={hasRole(view.role, "owner")} />}
     </div>
   )
 }
