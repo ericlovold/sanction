@@ -43,7 +43,7 @@ describe("OAuth revocation dependency patch", () => {
     expect(readFileSync(target, "utf8")).toBe(patchedSource)
   })
 
-  it.each(["1.7.19", "1.7.21", "1.7.25", "1.7.29"])("requires review before accepting provider %s", version => {
+  it.each(["1.7.19", "1.7.21", "1.7.25", "1.7.30"])("requires review before accepting provider %s", version => {
     const { directory, target } = fixture(patchedSource, version)
     expect(() => patchOAuthRevocation(directory)).toThrow("Review the dependency")
     expect(readFileSync(target, "utf8")).toBe(patchedSource)
