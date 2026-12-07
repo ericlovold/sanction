@@ -32,6 +32,19 @@ describe("evaluateLocally (mirrors server decision order)", () => {
   it("denies a category not on a non-empty allowlist", () => {
     expect(evaluateLocally(POLICY, buy(1, "research"), 0)).toMatchObject({ status: "denied", code: "CATEGORY_NOT_ALLOWED" })
   })
+  it("matches categories case-insensitively and ignoring surrounding whitespace (blocklist)", () => {
+    for (const category of ["Gambling", "GAMBLING", " gambling ", "\tGambling\n"]) {
+      expect(evaluateLocally(POLICY, buy(1, category), 0)).toMatchObject({ status: "denied", code: "CATEGORY_BLOCKED" })
+    }
+  })
+  it("matches categories case-insensitively (allowlist), including mixed-case policy entries", () => {
+    expect(evaluateLocally(POLICY, buy(1, "Software"), 0).status).toBe("approved")
+    expect(evaluateLocally(POLICY, buy(1, " SOFTWARE "), 0).status).toBe("approved")
+    const mixed: PolicyInput = { allowedCategories: [" Software "], blockedCategories: ["Gambling"] }
+    expect(evaluateLocally(mixed, buy(1, "software"), 0).status).toBe("approved")
+    expect(evaluateLocally(mixed, buy(1, "GAMBLING"), 0)).toMatchObject({ status: "denied", code: "CATEGORY_BLOCKED" })
+    expect(evaluateLocally(mixed, buy(1, "Research"), 0)).toMatchObject({ status: "denied", code: "CATEGORY_NOT_ALLOWED" })
+  })
   it("denies when the daily budget would be exceeded", () => {
     expect(evaluateLocally(POLICY, buy(2), 49)).toMatchObject({ status: "denied", code: "DAILY_BUDGET_EXCEEDED" })
   })
