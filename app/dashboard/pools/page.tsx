@@ -666,7 +666,7 @@ export default async function PoolsPage() {
         </Card>
       </div>
 
-      <EnforcementSection rootWalletId={view.id} editable={hasRole(view.role, "admin")} />
+      <EnforcementSection rootWalletId={view.id} editable={hasRole(view.role, "admin")} publicView={!view.isSession} />
     </div>
   )
 }
