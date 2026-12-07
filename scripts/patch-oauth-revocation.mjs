@@ -2,7 +2,9 @@
 // Temporary fix for @better-auth/oauth-provider: check refresh-token ownership
 // BEFORE invalidating a revoked token's family. Reviewed versions: 1.7.18
 // (2026-11-17), 1.7.22 (2026-11-18, revokeRefreshToken byte-identical to
-// 1.7.18) and 1.7.28 (2026-12-03). Keep the provider's authentication,
+// 1.7.18), 1.7.28 (2026-12-03) and 1.7.29 (revokeRefreshToken byte-identical
+// to 1.7.28; the module differs only in unique-violation handling and an
+// authorization-code insert check). Keep the provider's authentication,
 // decoding and same-client replay handling intact; do not replace the endpoint.
 //
 // Upstream 1.7.26 (better-auth#12724) fixed the destructive half: the revoked
@@ -36,6 +38,10 @@ const reviewed = {
   "1.7.28": {
     original: "28194b8b3e29487672211732927e30dc1721d2ad11686d3a500e69597a86354b",
     patched: "4e4984db4e7b289202926d3076ac76b00a18f33615e139c454794e23ff0281d0",
+  },
+  "1.7.29": {
+    original: "72e91d335249544d9aa6d01b5b5fefd57dde5157188d471d69901c42be118d38",
+    patched: "ec008b49cebc591b179abee9f7981da5d76a37c339a828ff701a80493ed97bfa",
   },
 }
 const digest = source => createHash("sha256").update(source).digest("hex")
