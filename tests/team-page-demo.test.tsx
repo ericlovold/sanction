@@ -11,7 +11,8 @@ vi.mock("@/lib/db", () => ({ db: dbMock }))
 vi.mock("@/lib/session", () => ({ getViewWallet: viewMock }))
 vi.mock("../app/dashboard/team/actions", () => ({ changeRoleAction: vi.fn(), revokeMemberAction: vi.fn() }))
 vi.mock("@/components/team-invite-form", () => ({ TeamInviteForm: () => null }))
-vi.mock("@/components/management-key-card", () => ({ ManagementKeyCard: () => null }))
+// Renders the prefix it is given, so a leak shows up in the markup.
+vi.mock("@/components/management-key-card", () => ({ ManagementKeyCard: ({ prefix }: { prefix: string | null }) => `mgmt-card:${prefix}` }))
 vi.mock("@/components/wallet-id-field", () => ({ WalletIdField: () => null }))
 
 import TeamPage from "../app/dashboard/team/page"
@@ -47,6 +48,13 @@ describe("team page — signed-out demo view", () => {
     expect(html).toContain("Invited — waiting to accept")
   })
 
+  it("shows no management key card or prefix, and does not read the prefix", async () => {
+    const html = renderToStaticMarkup(await TeamPage())
+    expect(html).not.toContain("mgmt-card")
+    expect(html).not.toContain("sk_demo")
+    expect(dbMock.wallet.findUnique).toHaveBeenCalledWith(expect.objectContaining({ select: { ownerEmail: true, mgmtKeyPrefix: false } }))
+  })
+
   it("offers no way to change roles or revoke", async () => {
     const html = renderToStaticMarkup(await TeamPage())
     expect(html).not.toContain("Revoke")
@@ -61,5 +69,12 @@ describe("team page — signed-in wallet", () => {
     for (const address of [OWNER, ADMIN, INVITED]) expect(html).toContain(address)
     expect(html).not.toContain("Workspace owner")
     expect(html).not.toContain("Team member 1")
+  })
+
+  it("a signed-in owner still sees the management key card with its prefix", async () => {
+    viewMock.mockResolvedValue({ id: "wallet_1", name: "Acme", isSession: true, role: "owner" })
+    const html = renderToStaticMarkup(await TeamPage())
+    expect(html).toContain("mgmt-card:sk_demo")
+    expect(dbMock.wallet.findUnique).toHaveBeenCalledWith(expect.objectContaining({ select: { ownerEmail: true, mgmtKeyPrefix: true } }))
   })
 })
