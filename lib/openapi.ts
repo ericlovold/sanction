@@ -38,7 +38,7 @@ export const spec = {
           action: { type: "string", enum: ["purchase", "subscribe", "transfer"], description: "Type of spend action the agent wants to perform" },
           amount_usd: { type: "number", minimum: 0.01, description: "Amount in US dollars" },
           merchant: { type: "string", description: "Vendor or service name" },
-          category: { type: "string", description: "Spend category (e.g. software, services, research, infrastructure)" },
+          category: { type: "string", description: "Spend category (e.g. software, services, research, infrastructure). Case-insensitive: trimmed and lowercased before policy is evaluated, and recorded that way." },
           description: { type: "string", description: "Optional description of what this spend is for" },
           tags: {
             type: "object",
@@ -76,6 +76,7 @@ export const spec = {
             enum: [
               "ESCALATION_REQUIRED",
               "ESCALATION_TIMED_OUT",
+              "ESCALATION_REJECTED",
               "NO_POLICY",
               "CATEGORY_BLOCKED",
               "CATEGORY_NOT_ALLOWED",
@@ -208,6 +209,10 @@ export const spec = {
               "TOOL_BLOCKED",
               "TOOL_NOT_ALLOWED",
               "TOOL_ESCALATION_REQUIRED",
+              "TOOL_CONDITION_BLOCKED",
+              "TOOL_CONDITION_ESCALATION_REQUIRED",
+              "ESCALATION_TIMED_OUT",
+              "ESCALATION_REJECTED",
               "NO_POLICY",
               "GRANT_NOT_FOUND",
               "GRANT_ALREADY_USED",
@@ -215,7 +220,7 @@ export const spec = {
               "GRANT_MISMATCH",
               "GRANT_UNSUPPORTED",
             ],
-            description: "Machine-readable decision code (absent when allowed)",
+            description: "Machine-readable decision code (absent when allowed). An idempotent replay returns the same code as the first call; ESCALATION_TIMED_OUT and ESCALATION_REJECTED appear once an escalation is settled.",
           },
           remediation: { type: "string", description: "Hint for how the agent should proceed" },
           agent: { type: "string" },
@@ -235,7 +240,7 @@ export const spec = {
           quantity: { type: "integer", minimum: 1, description: "Number of units to provision" },
           unit_price_usd: { type: "number", minimum: 0.01, description: "Optional per-unit price; when supplied, quantity × unit_price_usd must equal amount_usd" },
           amount_usd: { type: "number", minimum: 0.01, description: "Total amount in US dollars" },
-          category: { type: "string", description: "Spend category (shares the wallet's category governance and daily budget)" },
+          category: { type: "string", description: "Spend category (shares the wallet's category governance and daily budget). Case-insensitive: trimmed and lowercased before policy is evaluated, and recorded that way." },
           description: { type: "string", description: "Optional description of what this provision is for" },
           grant_id: {
             type: "string",
@@ -255,6 +260,7 @@ export const spec = {
             enum: [
               "ESCALATION_REQUIRED",
               "ESCALATION_TIMED_OUT",
+              "ESCALATION_REJECTED",
               "NO_POLICY",
               "RESOURCE_BLOCKED",
               "RESOURCE_NOT_ALLOWED",
