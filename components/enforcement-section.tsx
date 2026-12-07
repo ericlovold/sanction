@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { EnforcementToggle } from "@/components/enforcement-toggle"
 import { subtreeWalletIds } from "@/lib/walletSubtree"
 import { fmtUsd } from "@/lib/format"
+import { publicDecisionNote } from "@/lib/decisionNotes"
 
 // Enforcement mode, as a section of Pools: observe/enforce is a property of a
 // pool, not a place of its own. Formerly the /dashboard/observe page — that
@@ -65,7 +66,8 @@ async function loadObserve(rootId: string) {
   return { walletIds, truncated, wallets, agents, observedRows }
 }
 
-export async function EnforcementSection({ rootWalletId, editable }: { rootWalletId: string; editable: boolean }) {
+// `publicView` is the signed-out demo: decider addresses in notes become role labels.
+export async function EnforcementSection({ rootWalletId, editable, publicView = false }: { rootWalletId: string; editable: boolean; publicView?: boolean }) {
   const { truncated, wallets, agents, observedRows } = await loadObserve(rootWalletId)
   const agentToWallet = new Map(agents.map((a) => [a.id, a.walletId]))
   const agentName = new Map(agents.map((a) => [a.id, a.name]))
@@ -196,7 +198,7 @@ export async function EnforcementSection({ rootWalletId, editable }: { rootWalle
                         {walletName.get(agentToWallet.get(row.agentId) ?? "") ?? "—"}
                         {" · "}
                         {row.kind}/{row.action}
-                        {row.decisionNote ? ` · ${row.decisionNote}` : ""}
+                        {row.decisionNote ? ` · ${publicView ? publicDecisionNote(row.decisionNote) : row.decisionNote}` : ""}
                         {" · "}
                         {utc(row.createdAt)}
                       </p>
