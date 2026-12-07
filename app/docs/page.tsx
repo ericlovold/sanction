@@ -138,6 +138,22 @@ function Code({ children }: { children: string }) {
   )
 }
 
+// Internal docs pages navigate with next/link. External URLs and the OpenAPI
+// JSON route handler are not app pages, so they stay plain anchors.
+function DocCard({ d }: { d: { title: string; desc: string; href: string } }) {
+  const className = "rounded-lg border border-border bg-muted/50 p-4 transition-colors hover:border-foreground/30"
+  const body = (
+    <>
+      <p className="font-medium text-foreground">{d.title}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{d.desc}</p>
+    </>
+  )
+  if (/^https?:\/\//.test(d.href) || d.href.startsWith("/api/")) {
+    return <a href={d.href} className={className}>{body}</a>
+  }
+  return <Link href={d.href} className={className}>{body}</Link>
+}
+
 export default function Docs() {
   return (
     <div className="dark min-h-screen bg-background text-foreground">
@@ -209,10 +225,7 @@ export default function Docs() {
           <p className="mt-2 text-muted-foreground">The model behind the endpoints — read these once and every API makes sense.</p>
           <div className="mt-6 grid gap-4 sm:grid-cols-3">
             {concepts.map((d) => (
-              <a key={d.title} href={d.href} className="rounded-lg border border-border bg-muted/50 p-4 transition-colors hover:border-foreground/30">
-                <p className="font-medium text-foreground">{d.title}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{d.desc}</p>
-              </a>
+              <DocCard key={d.title} d={d} />
             ))}
           </div>
         </section>
@@ -223,10 +236,7 @@ export default function Docs() {
           <p className="mt-2 text-muted-foreground">Where Sanction fits into the tools agents already use.</p>
           <div className="mt-6 grid gap-4 sm:grid-cols-3">
             {ecosystem.map((d) => (
-              <a key={d.title} href={d.href} className="rounded-lg border border-border bg-muted/50 p-4 transition-colors hover:border-foreground/30">
-                <p className="font-medium text-foreground">{d.title}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{d.desc}</p>
-              </a>
+              <DocCard key={d.title} d={d} />
             ))}
           </div>
         </section>
@@ -237,10 +247,7 @@ export default function Docs() {
           <p className="mt-2 text-muted-foreground">Free for your own agents. Commercial license when your product embeds or resells governance.</p>
           <div className="mt-6 grid gap-4 sm:grid-cols-2">
             {licensing.map((d) => (
-              <a key={d.title} href={d.href} className="rounded-lg border border-border bg-muted/50 p-4 transition-colors hover:border-foreground/30">
-                <p className="font-medium text-foreground">{d.title}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{d.desc}</p>
-              </a>
+              <DocCard key={d.title} d={d} />
             ))}
           </div>
         </section>
@@ -250,10 +257,7 @@ export default function Docs() {
           <h2 className="font-display text-2xl font-semibold tracking-tight">Go deeper</h2>
           <div className="mt-6 grid gap-4 sm:grid-cols-3">
             {deeper.map((d) => (
-              <a key={d.title} href={d.href} className="rounded-lg border border-border bg-muted/50 p-4 transition-colors hover:border-foreground/30">
-                <p className="font-medium text-foreground">{d.title}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{d.desc}</p>
-              </a>
+              <DocCard key={d.title} d={d} />
             ))}
           </div>
         </section>
