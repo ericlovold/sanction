@@ -4,7 +4,7 @@ import { DocsHeader } from "@/components/docs-header"
 import { POLICY_PACKS } from "@/lib/policyPacks"
 
 export const metadata: Metadata = {
-  title: "Compatibility — Sanction",
+  title: "Compatibility: Sanction",
   description:
     "Compatibility badges, channel policy packs, and adapter paths for MCP hosts, agent frameworks, LLM gateways, and payment-agent pilots.",
 }
@@ -20,7 +20,7 @@ const badges = [
 const channels = [
   {
     title: "MCP hosts",
-    body: "Cursor, Claude Desktop, Claude Code, Windsurf, Codex, and custom MCP hosts paste `https://getsanction.com/mcp` (or `npx sanction-mcp`) as the agent's wallet — not another tool server.",
+    body: "MCP hosts paste `https://getsanction.com/mcp` (or `npx sanction-mcp`) as the agent's wallet, not another tool server. Claude's full approval loop is verified. Cursor, Codex, Claude Desktop, Claude Code, and Windsurf are in testing.",
     pack: "mcp-tool-governance",
   },
   {
