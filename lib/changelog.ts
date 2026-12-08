@@ -15,6 +15,12 @@ export type ChangelogEntry = {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "2026-12-07",
+    title: "Host copy matches what is actually tested",
+    tags: ["site"],
+    body: "The [homepage](/), [install list](/install), [compatibility page](/compatibility), and README no longer imply that Cursor, Codex, Claude Desktop, Claude Code, or Windsurf have a recorded end-to-end approval loop. Those hosts stay listed and are marked in testing. Claude's full loop, Slack channel approve/deny, Grok sign-in and status, and the REST/MCP API stay as they were. A test fails if the hero claims a resume-with-grant loop, or if a pending host is labeled verified.",
+  },
+  {
     date: "2026-11-22",
     title: "A group with no policy inherits its parent's model limits",
     tags: ["gateway", "budgets", "teams"],

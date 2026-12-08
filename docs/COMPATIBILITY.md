@@ -25,7 +25,9 @@ agent carries a Sanction wallet — it is not another tool server next to GitHub
 Discovery: [`GET /.well-known/wallet-card.json`](https://getsanction.com/.well-known/wallet-card.json).
 Paste the hosted URL into Claude / Cursor connectors; stdio remains for local
 hosts. Both are cooperative; counterparties verify a presented mandate at
-`POST /v1/mandate/verify`. Guide: [The agent wallet](AGENT-WALLET.md).
+`POST /v1/mandate/verify`. Claude's full approval loop is recorded; Cursor and
+Codex remain in testing. Dated host evidence: [connection guide](CONNECT.md).
+Guide: [The agent wallet](AGENT-WALLET.md).
 
 ```json
 {
