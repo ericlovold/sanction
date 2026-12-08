@@ -515,6 +515,7 @@ model TokenLog {
 model GatewayReservation {
   id          String   @id @default(cuid())
   agentId     String
+  runId       String?  @db.Uuid
   walletId    String
   provider    String
   model       String
@@ -531,6 +532,7 @@ model GatewayReservation {
   wallet   Wallet    @relation(fields: [walletId], references: [id])
   tokenLog TokenLog?
 
+  @@index([agentId, runId])
   @@index([agentId, status])
   @@index([walletId, status])
 }
@@ -640,6 +642,7 @@ model CredentialInjection {
 model AuthorizationRequest {
   id             String    @id @default(cuid())
   agentId        String
+  runId          String?   @db.Uuid
   kind           String    @default("spend") // spend | provision | tool
   action         String    // spend: purchase | subscribe | transfer · provision: allocate · tool: invoke | list
   amountUsd      Float
@@ -661,6 +664,7 @@ model AuthorizationRequest {
   agent Agent @relation(fields: [agentId], references: [id])
 
   @@unique([agentId, idempotencyKey])
+  @@index([agentId, runId])
   @@index([agentId, createdAt])
   @@index([agentId, status, decidedAt])
   @@index([status])
