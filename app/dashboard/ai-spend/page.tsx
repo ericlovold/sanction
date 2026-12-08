@@ -18,8 +18,8 @@ export const dynamic = "force-dynamic"
 export const maxDuration = 300
 
 export const metadata: Metadata = {
-  title: "Tool billing | Sanction",
-  description: "Connect your AI tools and see usage and spend in one place.",
+  title: "Tool billing (Preview) | Sanction",
+  description: "Preview. Connect AI tools and see usage and spend. Connector totals are not yet validated against live provider keys.",
 }
 
 const usdOf = (nanos: bigint) => fmtUsd(nanosToUsd(nanos))
@@ -148,15 +148,23 @@ export default async function AiSpendPage({ searchParams }: { searchParams: Prom
   return (
     <div className="min-h-screen p-6 max-w-6xl mx-auto space-y-6">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight">Tool billing</h1>
-        <p className="mt-1 text-sm text-muted-foreground max-w-2xl">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-xl font-semibold tracking-tight">Tool billing</h1>
+          <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">Preview</span>
+        </div>
+        <div role="status" className="mt-3 max-w-2xl rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm leading-6">
+          <strong>Preview.</strong> Connector totals have not been validated against live provider keys. The Cursor Admin API requires a Cursor Enterprise plan.{" "}
+          <Link href="/dashboard/usage/cursor" className="font-medium underline underline-offset-2">Import a Cursor usage CSV</Link>
+          {" "}if you do not have one.
+        </div>
+        <p className="mt-3 text-sm text-muted-foreground max-w-2xl">
           Connect the AI tools your team pays for and see who is spending what, in one place. These numbers are pulled from each
           tool&apos;s own reporting, so they run behind real time. Sanction watches them for runaway jobs and tells you; it cannot stop
           a tool that does not route through it.
         </p>
         {wallet.isSession && (
           <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm underline">
-            <Link href="/dashboard/usage/cursor">Cursor billing export</Link>
+            <Link href="/dashboard/usage/cursor">Import a Cursor usage CSV</Link>
             <Link href="/dashboard/usage/grok-bot">Grok Bot billing export</Link>
           </div>
         )}
@@ -418,7 +426,14 @@ export default async function AiSpendPage({ searchParams }: { searchParams: Prom
                             <span className={`mt-0.5 shrink-0 rounded border px-1.5 text-[10px] leading-4 ${r.available ? "border-emerald-500/30 text-emerald-500" : "border-border text-muted-foreground"}`}>
                               {r.available ? "Available" : "Not yet"}
                             </span>
-                            <span><span className="font-medium">{r.label}.</span> <span className="text-muted-foreground">{r.note}</span></span>
+                            <span>
+                              {r.href ? (
+                                <Link href={r.href} className="font-medium underline underline-offset-2">{r.label}</Link>
+                              ) : (
+                                <span className="font-medium">{r.label}</span>
+                              )}
+                              . <span className="text-muted-foreground">{r.note}</span>
+                            </span>
                           </li>
                         ))}
                       </ul>
