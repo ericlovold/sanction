@@ -40,15 +40,18 @@ export type PeriodSummary = {
   by_agent?: PeriodSummaryAgent[]
 }
 
+type ReportingClient = Pick<typeof db, "agent" | "authorizationRequest" | "tokenLog" | "$queryRaw">
+
 /** Pass an array of wallet ids (an org subtree) to aggregate across pools —
  *  per-agent rows then carry the pool name for the org-level rollup. */
 export async function buildPeriodSummary(
   walletId: string | string[],
   { start, end, groupByAgent = false }: { start: Date; end: Date; groupByAgent?: boolean },
+  client: ReportingClient = db,
 ): Promise<PeriodSummary> {
   const multi = Array.isArray(walletId) && walletId.length > 1
   const walletWhere = Array.isArray(walletId) ? { in: walletId } : walletId
-  const agents = await db.agent.findMany({
+  const agents = await client.agent.findMany({
     where: { walletId: walletWhere },
     select: { id: true, name: true, wallet: { select: { name: true } } },
   })
@@ -58,14 +61,17 @@ export async function buildPeriodSummary(
   const inRange = { gte: start, lt: end }
 
   const [approved, decisions, tokenAgg, injections, spendDays, tokenDays, perAgentSpend, perAgentTokens] = await Promise.all([
-    db.authorizationRequest.aggregate({ where: { agentId: { in: agentIds }, status: "approved", createdAt: inRange }, _sum: { amountUsd: true } }),
-    db.authorizationRequest.groupBy({ by: ["status"], where: { agentId: { in: agentIds }, createdAt: inRange }, _count: { _all: true } }),
-    db.tokenLog.aggregate({ where: { agentId: { in: agentIds }, createdAt: inRange }, _sum: { costUsd: true, tokensIn: true, tokensOut: true } }),
+    client.authorizationRequest.aggregate({ where: { agentId: { in: agentIds }, status: "approved", createdAt: inRange }, _sum: { amountUsd: true } }),
+    client.authorizationRequest.groupBy({ by: ["status"], where: { agentId: { in: agentIds }, createdAt: inRange }, _count: { _all: true } }),
+    client.tokenLog.aggregate({ where: { agentId: { in: agentIds }, createdAt: inRange }, _sum: { costUsd: true, tokensIn: true, tokensOut: true } }),
     withTenant(walletId, (tx) => tx.credentialInjection.count({ where: { executionToken: { walletId: walletWhere }, injectedAt: inRange } })),
-    // Day buckets via date_trunc — one round-trip per table, not per day.
+    // UTC calendar day of a timestamp-without-time-zone column stored as UTC
+    // (same grouping as Cursor daily usage in #474). `date_trunc('day', ts AT
+    // TIME ZONE 'UTC')` is the opposite: it makes timestamptz, then truncates
+    // in the session TimeZone, so UTC-midnight events land on the previous day.
     agentIds.length > 0
-      ? db.$queryRaw<Array<{ day: Date; spend: number | null; approved: bigint; denied: bigint; escalated: bigint }>>`
-          SELECT date_trunc('day', "createdAt" AT TIME ZONE 'UTC') AS day,
+      ? client.$queryRaw<Array<{ day: string; spend: number | null; approved: bigint; denied: bigint; escalated: bigint }>>`
+          SELECT to_char("createdAt", 'YYYY-MM-DD') AS day,
                  SUM("amountUsd") FILTER (WHERE status = 'approved') AS spend,
                  COUNT(*) FILTER (WHERE status = 'approved') AS approved,
                  COUNT(*) FILTER (WHERE status = 'denied') AS denied,
@@ -75,26 +81,26 @@ export async function buildPeriodSummary(
           GROUP BY 1 ORDER BY 1`
       : [],
     agentIds.length > 0
-      ? db.$queryRaw<Array<{ day: Date; cost: number | null }>>`
-          SELECT date_trunc('day', "createdAt" AT TIME ZONE 'UTC') AS day, SUM("costUsd") AS cost
+      ? client.$queryRaw<Array<{ day: string; cost: number | null }>>`
+          SELECT to_char("createdAt", 'YYYY-MM-DD') AS day, SUM("costUsd") AS cost
           FROM "TokenLog"
           WHERE "agentId" = ANY(${agentIds}) AND "createdAt" >= ${start} AND "createdAt" < ${end}
           GROUP BY 1 ORDER BY 1`
       : [],
     groupByAgent
-      ? db.authorizationRequest.groupBy({ by: ["agentId", "status"], where: { agentId: { in: agentIds }, createdAt: inRange }, _sum: { amountUsd: true }, _count: { _all: true } })
+      ? client.authorizationRequest.groupBy({ by: ["agentId", "status"], where: { agentId: { in: agentIds }, createdAt: inRange }, _sum: { amountUsd: true }, _count: { _all: true } })
       : [],
     groupByAgent
-      ? db.tokenLog.groupBy({ by: ["agentId"], where: { agentId: { in: agentIds }, createdAt: inRange }, _sum: { costUsd: true } })
+      ? client.tokenLog.groupBy({ by: ["agentId"], where: { agentId: { in: agentIds }, createdAt: inRange }, _sum: { costUsd: true } })
       : [],
   ])
 
   const decisionCounts: Record<string, number> = { approved: 0, denied: 0, escalated: 0, pending: 0 }
   for (const d of decisions) decisionCounts[d.status] = d._count._all
 
-  const tokenByDay = new Map(tokenDays.map((t) => [t.day.toISOString().slice(0, 10), t.cost ?? 0]))
-  const dayKeys = new Set<string>([...spendDays.map((d) => d.day.toISOString().slice(0, 10)), ...tokenByDay.keys()])
-  const spendByDay = new Map(spendDays.map((d) => [d.day.toISOString().slice(0, 10), d]))
+  const tokenByDay = new Map(tokenDays.map((t) => [t.day, t.cost ?? 0]))
+  const dayKeys = new Set<string>([...spendDays.map((d) => d.day), ...tokenByDay.keys()])
+  const spendByDay = new Map(spendDays.map((d) => [d.day, d]))
   const days: PeriodSummaryDay[] = [...dayKeys].sort().map((key) => {
     const s = spendByDay.get(key)
     return {
