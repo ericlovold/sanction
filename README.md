@@ -116,7 +116,9 @@ Around the engine:
   usage is metered and budget-capped with zero per-call instrumentation. Each
   text-generation or embedding call reserves its estimated cost before it
   reaches the provider, and the request is forwarded without an added output
-  limit ([guide](docs/GATEWAY.md)).
+  limit. Claude Code runs through it, and a seat key can stand in the
+  provider-credential header so a developer holds no provider key
+  ([guide](docs/GATEWAY.md)).
 
 Every security claim above maps to enforcing code and a regression test in
 [docs/TRACEABILITY.md](docs/TRACEABILITY.md) — 2,800+ tests behind a coverage
