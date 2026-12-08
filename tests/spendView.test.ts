@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { closestToLimit, countAgentsAtLimit, denialReason, meter, paceNote, shares, zoneLabel, type LimitAgent } from "../lib/spendView"
+import { closestToLimit, countAgentsAtLimit, denialReason, foldCategorySpend, meter, paceNote, shares, zoneLabel, type CategorySpendRow, type LimitAgent } from "../lib/spendView"
 
 describe("meter", () => {
   it("reads within, close and at the limit", () => {
@@ -120,6 +120,67 @@ describe("shares, zoneLabel and denialReason", () => {
   })
 })
 
+
+function cat(category: string, amountUsd: number | null, count = 1): CategorySpendRow {
+  return { category, _sum: { amountUsd }, _count: count }
+}
+
+describe("foldCategorySpend", () => {
+  it("merges a legacy mixed-case row with the normalised spelling", () => {
+    expect(foldCategorySpend([cat("Compute", 10), cat("compute", 7)])).toEqual([
+      cat("compute", 17, 2),
+    ])
+  })
+
+  it("merges a padded legacy row with the normalised spelling", () => {
+    expect(foldCategorySpend([cat("  compute  ", 5), cat("compute", 7)])).toEqual([
+      cat("compute", 12, 2),
+    ])
+  })
+
+  it("merges mixed-case, padded, and already-normalised rows into one bucket", () => {
+    const folded = foldCategorySpend([
+      cat("Compute", 10, 2),
+      cat("  COMPUTE ", 5),
+      cat("compute", 7),
+      cat("Software", 20),
+      cat(" software", 4),
+    ])
+    expect(folded).toEqual([
+      cat("software", 24, 2),
+      cat("compute", 22, 4),
+    ])
+  })
+
+  it("keeps distinct normalised categories apart and orders by amount, then name", () => {
+    expect(foldCategorySpend([
+      cat("legal", 10),
+      cat("Marketing", 10),
+      cat("compute", 30),
+    ])).toEqual([
+      cat("compute", 30),
+      cat("legal", 10),
+      cat("marketing", 10),
+    ])
+  })
+
+  it("treats a missing amount as zero and leaves an empty list empty", () => {
+    expect(foldCategorySpend([cat("Compute", null), cat("compute", 3)])).toEqual([
+      cat("compute", 3, 2),
+    ])
+    expect(foldCategorySpend([])).toEqual([])
+  })
+
+  it("is a no-op when every stored category is already normalised", () => {
+    const rows = [cat("compute", 10, 3), cat("software", 4)]
+    expect(foldCategorySpend(rows)).toEqual(rows)
+  })
+
+  it("feeds one bar per normalised category into the breakdown shares", () => {
+    const folded = foldCategorySpend([cat("Compute", 10), cat("compute", 10), cat("software", 5)])
+    expect(shares(folded.map((c) => c._sum.amountUsd ?? 0))).toEqual([1, 0.25])
+  })
+})
 
 describe("agent counts", () => {
   it("counts an agent once when both model and purchase usage meet limits", () => {
