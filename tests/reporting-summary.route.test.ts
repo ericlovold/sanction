@@ -128,8 +128,8 @@ describe("GET /v1/reporting/summary", () => {
 
   it("returns totals and day buckets for the default week", async () => {
     dbMock.$queryRaw
-      .mockResolvedValueOnce([{ day: new Date("2026-07-03T00:00:00Z"), spend: 120, approved: BigInt(8), denied: BigInt(3), escalated: BigInt(0) }])
-      .mockResolvedValueOnce([{ day: new Date("2026-07-03T00:00:00Z"), cost: 4.2 }])
+      .mockResolvedValueOnce([{ day: "2026-07-03", spend: 120, approved: BigInt(8), denied: BigInt(3), escalated: BigInt(0) }])
+      .mockResolvedValueOnce([{ day: "2026-07-03", cost: 4.2 }])
     const res = await summary(getReq(`/api/v1/reporting/summary?wallet_id=${WID}`))
     expect(res.status).toBe(200)
     const body = await res.json()

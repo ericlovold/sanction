@@ -59,6 +59,28 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Cursor daily usage (Postgres)
     expect(days[0]).toMatchObject({ day: "2026-10-02", items: BigInt(4), cached: BigInt(5) })
   })
 
+  it("keeps both edges of a UTC day on that UTC date", async () => {
+    const id = randomUUID()
+    await db.wallet.create({ data: { id, name: "UTC midnight fixture", ownerEmail: `${id}@example.test` } })
+    const item = { walletId: id, product: "cursor" as const, usageType: "included", chargeCategory: "usage" }
+    await db.cursorBillingItem.createMany({ data: [
+      { ...item, itemHash: "pre", occurredAt: new Date("2026-10-01T23:59:59.999Z") },
+      { ...item, itemHash: "start", occurredAt: new Date("2026-10-02T00:00:00.000Z") },
+      { ...item, itemHash: "end", occurredAt: new Date("2026-10-02T23:59:59.999Z") },
+      { ...item, itemHash: "next", occurredAt: new Date("2026-10-03T00:00:00.000Z") },
+    ] })
+    try {
+      const oct2 = await getDailyUsage(id, "cursor", { gte: new Date("2026-10-02"), lt: new Date("2026-10-03") })
+      const around = await getDailyUsage(id, "cursor", { gte: new Date("2026-10-01"), lt: new Date("2026-10-04") })
+      expect(oct2).toMatchObject([{ day: "2026-10-02", items: BigInt(2) }])
+      expect(around.map(day => [day.day, day.items])).toEqual([
+        ["2026-10-03", BigInt(1)], ["2026-10-02", BigInt(2)], ["2026-10-01", BigInt(1)],
+      ])
+    } finally {
+      await db.wallet.delete({ where: { id } })
+    }
+  })
+
   it("groups only the requested wallet by UTC date and model, preserving zero and missing counts", async () => {
     const days = await getDailyUsage(walletId, "cursor", { gte: new Date("2026-10-01"), lt: new Date("2026-10-03") })
     const one = BigInt(1)
