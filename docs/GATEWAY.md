@@ -19,6 +19,24 @@ A client with only one credential slot can send the seat key there instead, as
 forwards it, and pays the provider with the key stored under **Dashboard →
 Providers**. Two different seat keys in one request are refused.
 
+## Measure a scheduled run
+
+Generate a fresh lowercase UUIDv4 when the job starts. Send it in
+`x-sanction-run-id` on every metered gateway call from that invocation, including retries.
+Concurrent runs on the same seat should use different IDs. Sanction strips this
+header before forwarding a request. The ID groups calls and does not deduplicate them.
+
+After the job exits, read `GET /api/v1/gateway/runs/{runId}` with the same seat's
+`x-api-key`. Keep the launcher's exit status alongside the response. The launcher
+reports job completion. Sanction reports the linked model costs, reservation
+states and recorded gateway budget denials. A failed job can still incur costs.
+
+A 404 means the seat has no gateway evidence for that ID. If
+`accounting_complete` is false, the recorded amount can be partial or null.
+Retain the ID to check again after settlement. A denial-only receipt reports
+zero recorded model cost. Calls made without the header cannot be attributed
+retroactively from a daily spend total.
+
 ## Anthropic (Python SDK)
 
 ```python

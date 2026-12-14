@@ -58,6 +58,7 @@ let statements: Array<{ kind: "ancestry" | "locks" | "occupancy"; sql: string; v
 function rawStatement(query: Prisma.Sql | TemplateStringsArray, values: unknown[]) {
   return "sql" in query ? { sql: query.sql, values: query.values } : { sql: query.join("?"), values }
 }
+const RUN_ID = "3172d025-aa7c-431a-b0a1-7cc6f5644e12"
 const INPUT = { provider: "anthropic", model: "claude-sonnet-4", reservedUsd: 1 }
 const USAGE = { model: "claude-sonnet-4", tokensIn: 1000, tokensOut: 1000 }
 let reservation: {
@@ -115,9 +116,9 @@ beforeEach(() => {
 
 describe("durable gateway admission", () => {
   it("commits a hold using the model's snapshotted rates before returning its ID", async () => {
-    expect(await reserveGatewayBudget(AGENT, INPUT)).toEqual({ exhausted: false, spent: 0, budget: 10, reservationId: "reservation-1" })
+    expect(await reserveGatewayBudget(AGENT, { ...INPUT, runId: RUN_ID })).toEqual({ exhausted: false, spent: 0, budget: 10, reservationId: "reservation-1" })
     expect(dbMock.gatewayReservation.create).toHaveBeenCalledWith({ data: {
-      agentId: AGENT.id, walletId: AGENT.walletId, ...INPUT, inputRateUsdPerMillion: 3, outputRateUsdPerMillion: 15, createdAt: expect.any(Date),
+      agentId: AGENT.id, walletId: AGENT.walletId, ...INPUT, runId: RUN_ID, inputRateUsdPerMillion: 3, outputRateUsdPerMillion: 15, createdAt: expect.any(Date),
     } })
     expect(statements.map(({ kind }) => kind)).toEqual(["ancestry", "locks", "ancestry", "occupancy"])
     expect(statements[2].values).toEqual([AGENT.walletId, AGENT.id, AGENT.walletId])
@@ -170,10 +171,10 @@ describe("durable gateway admission", () => {
 
   it("does not create a hold when other committed holds occupy the budget", async () => {
     occupancy[0].holds = [10]
-    expect(await reserveGatewayBudget(AGENT, INPUT)).toMatchObject({ exhausted: true, spent: 10, horizon: "daily", decisionId: "denial-1" })
+    expect(await reserveGatewayBudget(AGENT, { ...INPUT, runId: RUN_ID })).toMatchObject({ exhausted: true, spent: 10, horizon: "daily", decisionId: "denial-1" })
     expect(dbMock.gatewayReservation.create).not.toHaveBeenCalled()
     expect(dbMock.authorizationRequest.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
-      agentId: AGENT.id, status: "denied", amountUsd: 0,
+      agentId: AGENT.id, runId: RUN_ID, status: "denied", amountUsd: 0,
       detailsJson: expect.objectContaining({ wallet_id: AGENT.walletId, provider: INPUT.provider, model: INPUT.model, horizon: "daily", occupied_usd: 10, limit_usd: 10, requested_reservation_usd: 1 }),
     }) }))
   })

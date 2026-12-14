@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { frozenNote, walletFreezeState } from "@/lib/freeze"
+import { isRunId } from "@/lib/runId"
 import { hashApiKey } from "@/lib/apiKey"
 import { GATEWAY_PROVIDERS, isBudgetExhausted, isMeteredPath, makeStreamMeter, forceStreamUsage, isUnmeteredBackgroundRequest, hasCompleteGeminiUsage } from "@/lib/gateway"
 import type { GatewayUsage } from "@/lib/gateway"
@@ -30,7 +31,7 @@ const log = logger("gateway")
 // caller's own provider auth (authorization, x-api-key, x-goog-api-key) is
 // deliberately forwarded — it is how bring-your-own-key works.
 const STRIP_REQ = new Set([
-  "host", "x-sanction-key", "x-mgmt-key", "cookie", "content-length", "accept-encoding", "connection",
+  "host", "x-sanction-key", "x-sanction-run-id", "x-mgmt-key", "cookie", "content-length", "accept-encoding", "connection",
   "forwarded", "x-real-ip",
 ])
 const STRIP_REQ_PREFIXES = ["x-forwarded-", "x-vercel-"]
@@ -136,6 +137,11 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ provider: strin
   const agent = await authAgent(req)
   if (!agent) return NextResponse.json({ error: "Missing or invalid x-sanction-key. Send the seat key in x-sanction-key, or as the provider credential." }, { status: 401, headers: noStore })
 
+  const runId = req.headers.get("x-sanction-run-id") ?? undefined
+  if (runId !== undefined && !isRunId(runId)) {
+    return NextResponse.json({ error: "x-sanction-run-id must be a lowercase UUIDv4", code: "INVALID_RUN_ID" }, { status: 400, headers: noStore })
+  }
+
   // KILL-1: a frozen wallet (or ancestor) pauses the gateway too — metered LLM
   // calls are spend.
   const freeze = await walletFreezeState(db, agent.walletId)
@@ -154,7 +160,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ provider: strin
     if (exhausted) {
       let decisionId: string
       try {
-        decisionId = await recordGatewayBudgetDenial(agent, { provider, path: path.join("/"), verdict })
+        decisionId = await recordGatewayBudgetDenial(agent, { provider, path: path.join("/"), runId, verdict })
       } catch {
         return NextResponse.json({ error: "Sanction could not record the budget denial", code: "GATEWAY_RESERVATION_FAILED" }, { status: 503, headers: noStore })
       }
@@ -271,7 +277,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ provider: strin
       body = prepared.body
       requestModel = prepared.model
       const held = await reserveGatewayBudget(agent, {
-        provider, model: prepared.model, reservedUsd: prepared.reservedUsd,
+        provider, model: prepared.model, reservedUsd: prepared.reservedUsd, runId,
       })
       if (held.exhausted) {
         return NextResponse.json({
