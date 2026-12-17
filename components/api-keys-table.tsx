@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useActionState, useEffect, useMemo, useState } from "react"
 import { CheckCircle2, ChevronRight, Clipboard, KeyRound, Power, RotateCw, Search, SlidersHorizontal } from "lucide-react"
 import {
@@ -173,6 +174,7 @@ function KeyRow({ agent, editable, startOpen, asOf }: { agent: ConsoleAgent; edi
             </button>
             {editable && (
               <>
+                <Link prefetch={false} href={`/dashboard/spend/runs/${encodeURIComponent(agent.id)}`} className="g-btn g-btn-quiet g-btn-sm">Run receipts</Link>
                 <button type="button" onClick={() => setOpen((o) => !o)} className="g-btn g-btn-quiet g-btn-sm">
                   <SlidersHorizontal className="size-3.5" />
                   {open ? "Hide limits" : "Limits and holder"}
