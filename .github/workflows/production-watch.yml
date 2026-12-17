@@ -1,0 +1,178 @@
+name: Production Watch
+
+# Tells the founder when production breaks (docs/PRODUCTION-WATCH.md).
+#
+#   deploy  after a push to main: did Vercel report a successful Production
+#           deployment of that commit? A merge to main is not a deploy.
+#   probe   the trust path, from outside, through the public API: an authorize
+#           that must be allowed, one that must be denied, the gateway failing
+#           closed, and (full mode) escalate -> approve -> redeem.
+#   alert   posts to Slack when either job fails.
+#
+# The probe uses its own wallet and agent (WATCH_PROBE_JSON). It never touches
+# the demo companies or the public demo wallet, and it is separate from Demo
+# Pulse, whose failures were mostly demo fixtures drifting.
+#
+# Secrets: WATCH_PROBE_JSON, WATCH_SLACK_WEBHOOK_URL. Optional variable:
+# WATCH_BASE_URL. Setup and the alert drill are in the runbook.
+
+on:
+  schedule:
+    # GitHub starts scheduled runs late, most of all on the hour (Demo Pulse,
+    # set for 13:00 UTC, started between 16:00 and 22:00). Off-peak minutes.
+    - cron: "7,37 * * * *" # core
+    # full: one escalation email to the probe wallet's owner per run. The step
+    # "Run the probe" compares against this exact string; change both together.
+    - cron: "22 1,7,13,19 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "core: allow, deny, gateway. full: adds escalate, approve, redeem (sends one email)."
+        type: choice
+        options: [full, core]
+        default: full
+      force_failure:
+        description: "Alert drill: fail without sending any request to production, to prove the Slack alert."
+        type: boolean
+        default: false
+
+# Each job asks for what it needs; the default is nothing.
+permissions: {}
+
+jobs:
+  deploy:
+    name: Deploy reached production
+    if: ${{ github.event_name == 'push' && github.repository == 'ericlovold/sanction' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      deployments: read
+    # A newer push supersedes this one; its own run checks the newer commit.
+    concurrency:
+      group: production-watch-deploy
+      cancel-in-progress: true
+    outputs:
+      summary: ${{ steps.wait.outputs.summary }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/watch
+      - name: Wait for the Production deployment
+        id: wait
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WATCH_SHA: ${{ github.sha }}
+          # Vercel finishes in about a minute (25 of 25 main commits checked
+          # 2026-12-03 had a success status within 90 seconds of the push).
+          WATCH_DEPLOY_TIMEOUT_SECONDS: "900"
+        run: |
+          export WATCH_SUMMARY_FILE="$RUNNER_TEMP/deploy-summary.txt"
+          status=0
+          node scripts/watch/deploy-check.mjs "$WATCH_SHA" || status=$?
+          if [ "$status" -ne 0 ]; then
+            summary=""
+            if [ -s "$WATCH_SUMMARY_FILE" ]; then summary=$(head -c 500 "$WATCH_SUMMARY_FILE" | tr '\n' ' '); fi
+            echo "summary=${summary:-deploy check exited $status with no detail}" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
+
+  probe:
+    name: Trust-path probe
+    needs: deploy
+    # Scheduled and manual runs skip `deploy`; a push probes only once its
+    # deployment succeeded. A failed deploy is alerted on by itself.
+    if: ${{ always() && github.repository == 'ericlovold/sanction' && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    # One probe at a time against the probe wallet.
+    concurrency:
+      group: production-watch-probe
+      cancel-in-progress: false
+    outputs:
+      summary: ${{ steps.probe.outputs.summary }}
+      mode: ${{ steps.probe.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/watch
+      # No npm install: the probe is plain Node, so nothing fetched from a
+      # registry runs next to the production keys, and a registry outage
+      # cannot raise a false alarm.
+      - name: Run the probe
+        id: probe
+        env:
+          WATCH_PROBE_JSON: ${{ secrets.WATCH_PROBE_JSON }}
+          WATCH_BASE_URL: ${{ vars.WATCH_BASE_URL || 'https://getsanction.com' }}
+          WATCH_FORCE_FAILURE: ${{ inputs.force_failure }}
+          WATCH_RUN_LABEL: gha-${{ github.run_id }}-${{ github.run_attempt }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_MODE: ${{ inputs.mode }}
+        run: |
+          # GitHub masks the secret as a whole, not the keys inside it.
+          for field in mgmtKey agentKey; do
+            value=$(jq -r --arg field "$field" '.[$field] // empty' <<<"$WATCH_PROBE_JSON" 2>/dev/null || true)
+            if [ -n "$value" ]; then echo "::add-mask::$value"; fi
+          done
+
+          case "$EVENT_NAME" in
+            schedule) if [ "$EVENT_SCHEDULE" = "22 1,7,13,19 * * *" ]; then mode=full; else mode=core; fi ;;
+            workflow_dispatch) mode="${INPUT_MODE:-full}" ;;
+            *) mode=full ;; # after a deploy
+          esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          node --version
+
+          export WATCH_SUMMARY_FILE="$RUNNER_TEMP/probe-summary.txt"
+          status=0
+          for attempt in 1 2; do
+            rm -f "$WATCH_SUMMARY_FILE"
+            status=0
+            # Bound a hung run. A timeout may follow a completed write.
+            timeout --kill-after=10s 3m node scripts/watch/probe.mjs run --mode "$mode" || status=$?
+            # 0 passed. 2 is misconfiguration or the drill: a retry cannot help.
+            if [ "$status" -eq 0 ] || [ "$status" -eq 2 ] || [ "$attempt" -eq 2 ]; then break; fi
+            # One retry a minute later, so a single dropped request does not page anyone.
+            echo "::warning::Probe attempt 1 failed (exit $status); retrying in 60 seconds."
+            sleep 60
+          done
+          if [ "$status" -ne 0 ]; then
+            summary=""
+            if [ -s "$WATCH_SUMMARY_FILE" ]; then summary=$(head -c 900 "$WATCH_SUMMARY_FILE" | tr '\n' ' '); fi
+            echo "summary=${summary:-probe exited $status with no detail}" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
+
+  alert:
+    name: Alert Slack
+    needs: [deploy, probe]
+    if: ${{ always() && github.repository == 'ericlovold/sanction' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/watch
+      - name: Post the failure
+        env:
+          WATCH_SLACK_WEBHOOK_URL: ${{ secrets.WATCH_SLACK_WEBHOOK_URL }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          DEPLOY_SUMMARY: ${{ needs.deploy.outputs.summary }}
+          PROBE_RESULT: ${{ needs.probe.result }}
+          PROBE_SUMMARY: ${{ needs.probe.outputs.summary }}
+          PROBE_MODE: ${{ needs.probe.outputs.mode }}
+          WATCH_FORCE_FAILURE: ${{ inputs.force_failure }}
+          WATCH_TRIGGER: ${{ github.event_name }}
+          WATCH_SHA: ${{ github.sha }}
+          WATCH_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/watch/alert.mjs
