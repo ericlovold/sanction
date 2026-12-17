@@ -28,7 +28,7 @@ export type UsageProvider = {
   // Ways a team may use this tool, when one key does not cover them all. The
   // connect card lists each with what it needs, so nobody pastes a key that
   // cannot work for their plan.
-  routes?: { label: string; available: boolean; note: string }[]
+  routes?: { label: string; available: boolean; note: string; href?: string }[]
 }
 
 export const USAGE_PROVIDERS: UsageProvider[] = [
@@ -44,10 +44,18 @@ export const USAGE_PROVIDERS: UsageProvider[] = [
     keyLocation: "cursor.com/dashboard, then API Keys, then New API Key",
     keyHelpUrl: "https://cursor.com/docs/api",
     rotationUrl: "https://cursor.com/dashboard",
-    keyHint: "A Cursor API key starts with crsr_.",
+    keyHint: "Requires a Cursor Enterprise plan. A Cursor API key starts with crsr_.",
     gives: ["Spend per person, model and hour", "Background agents, automations and single conversations", "Billed and plan-included usage, separately"],
-    lacks: ["Individual (non-team) Cursor accounts", "Lines of code and other output measures (not pulled yet)"],
+    lacks: [
+      "Individual (non-team) Cursor accounts",
+      "Cursor plans below Enterprise: the Admin API requires a Cursor Enterprise plan",
+      "Lines of code and other output measures (not pulled yet)",
+    ],
     canEnforce: false,
+    routes: [
+      { label: "Cursor Admin API", available: true, note: "Requires a Cursor Enterprise plan. Team and Pro plans cannot use this API." },
+      { label: "CSV import", available: true, note: "No Enterprise plan needed. Import a unified usage CSV from Cursor billing.", href: "/dashboard/usage/cursor" },
+    ],
   },
   {
     id: "anthropic",
