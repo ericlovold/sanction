@@ -89,8 +89,13 @@ spend stopped the next session before it reached Anthropic.
 A team can keep one Anthropic key in Sanction and give each developer only a
 seat key. Connect Anthropic once under **Dashboard → Providers**, then have
 Claude Code fetch the seat key from the system keychain instead of an
-environment variable. On macOS, store it (the command prompts for the key, so
-it stays out of shell history):
+environment variable.
+
+On macOS, `npx sanction-mcp init --gateway` does both steps below after it
+installs the plugin. It first asks the gateway whether the seat can be paid
+for and changes nothing if it cannot, and it keeps the rest of
+`settings.json`. By hand: store the key (the command prompts for it, so it
+stays out of shell history):
 
 ```bash
 security add-generic-password -U -s sanction-seat-key -a "$USER" -w

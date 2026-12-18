@@ -7,6 +7,7 @@ import { safeNext } from "@/lib/returnPath"
 
 const fixture = vi.hoisted(() => ({
   wallet: vi.fn(),
+  vault: vi.fn(),
   state: { ok: false, error: "" } as Record<string, unknown>,
   key: "pxy_test_" + "a".repeat(64),
 }))
@@ -15,16 +16,21 @@ vi.mock("react", async (original) => ({
   useActionState: () => [fixture.state, vi.fn(), false],
 }))
 vi.mock("@/lib/session", () => ({ getViewWallet: fixture.wallet }))
+vi.mock("@/lib/rls", () => ({
+  withTenant: (walletId: string, read: (tx: unknown) => unknown) => read({ credentialVault: { findFirst: (query: unknown) => fixture.vault(walletId, query) } }),
+}))
 vi.mock("@/app/dashboard/actions", () => ({ createAgentAction: vi.fn() }))
 vi.mock("@/app/dashboard/approvals/actions", () => ({ sendTestEscalationAction: vi.fn() }))
 vi.mock("@vercel/analytics", () => ({ track: vi.fn() }))
 import ClaudeCodeConnectPage from "@/app/dashboard/connect/claude-code/page"
 import { ClaudeCodeSeat } from "@/components/claude-code-seat"
-import { CLAUDE_CODE_CONFIGURE_CHECK, CLAUDE_CODE_GATED, CLAUDE_CODE_INSTALL } from "@/lib/claudeCodePlugin"
+import { CLAUDE_CODE_CONFIGURE_CHECK, CLAUDE_CODE_GATED, CLAUDE_CODE_GATEWAY_SETTINGS, CLAUDE_CODE_INSTALL, CLAUDE_CODE_KEYCHAIN_STORE } from "@/lib/claudeCodePlugin"
+import { GATEWAY_URL, KEYCHAIN_SERVICE, KEY_HELPER } from "@/lib/mcpInit"
 
 const wallet = (role: WalletRole, isSession = true) => ({ id: "wallet", name: "Personal", role, isSession })
 const page = async () => renderToStaticMarkup(await ClaudeCodeConnectPage())
-const seat = () => renderToStaticMarkup(createElement(ClaudeCodeSeat))
+const seat = (props: { anthropicConnected?: boolean } = {}) => renderToStaticMarkup(createElement(ClaudeCodeSeat, props))
+const escaped = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -46,6 +52,17 @@ describe("Claude Code seat page", () => {
     const html = await page()
     expect(html).toContain("Ask a wallet admin")
     expect(html).not.toContain("Create seat")
+    expect(fixture.vault).not.toHaveBeenCalled()
+  })
+
+  it("looks up this wallet's stored Anthropic key, and only that, for the gateway step", async () => {
+    fixture.wallet.mockResolvedValue(wallet("admin"))
+    fixture.vault.mockResolvedValue({ id: "cred_1" })
+    fixture.state = { ok: true, error: "", agentKey: fixture.key, agentName: "Claude Code", agentId: "agent_cc" }
+    expect(await page()).toContain("has an Anthropic key stored")
+    expect(fixture.vault).toHaveBeenCalledWith("wallet", { where: { walletId: "wallet", label: "provider:anthropic", revokedAt: null }, select: { id: true } })
+    fixture.vault.mockResolvedValue(null)
+    expect(await page()).toContain("has no Anthropic key stored")
   })
 
   it("offers seat creation to an admin and states the limits", async () => {
@@ -93,5 +110,28 @@ describe("Claude Code seat steps", () => {
     // After creation the form is gone, so the key cannot be replaced by a resubmit.
     expect(html).not.toContain("Create seat and show key")
     expect(html).toContain("does not run Claude Code or prove the plugin is installed")
+  })
+
+  it("offers the gateway as an optional last step and says whether the wallet can pay for it", () => {
+    fixture.state = { ok: true, error: "", agentKey: fixture.key, agentName: "Claude Code", agentId: "agent_cc" }
+    const off = seat()
+    expect(off).toContain("6. Optional")
+    expect(off).toMatch(/role="alert"[^>]*>This wallet has no Anthropic key stored.*href="\/dashboard\/providers"/)
+    const on = seat({ anthropicConnected: true })
+    expect(on).toMatch(/role="status"[^>]*>This wallet has an Anthropic key stored/)
+    expect(on).not.toContain("has no Anthropic key stored")
+    for (const html of [off, on]) {
+      for (const value of [CLAUDE_CODE_KEYCHAIN_STORE, CLAUDE_CODE_GATEWAY_SETTINGS]) expect(html).toContain(`value="${escaped(value)}"`)
+      expect(html).toContain("not by your Claude login")
+      // The key appears once, in step 1; the gateway step never repeats it.
+      expect(html.split(fixture.key).length - 1).toBe(1)
+    }
+  })
+
+  it("shows the same Keychain item and settings that `init --gateway` writes", () => {
+    expect(JSON.parse(CLAUDE_CODE_GATEWAY_SETTINGS)).toEqual({ env: { ANTHROPIC_BASE_URL: GATEWAY_URL }, apiKeyHelper: KEY_HELPER })
+    expect(CLAUDE_CODE_KEYCHAIN_STORE).toContain(`-s ${KEYCHAIN_SERVICE} `)
+    // No value after -w: the command prompts, so the key is not in shell history.
+    expect(CLAUDE_CODE_KEYCHAIN_STORE).toMatch(/ -w$/)
   })
 })
