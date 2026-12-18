@@ -1,13 +1,18 @@
 /**
  * `npx sanction-mcp init` — set up the Sanction plugin for Claude Code.
  *
- * It runs three `claude plugin` commands and nothing else: add the marketplace,
- * install the plugin, and hand the plugin a seat key. Every command is shown
- * before it runs. The key is read without echo, goes to Claude Code on stdin,
- * and is never placed in argv, printed, or written to a file by this code.
+ * It runs three `claude plugin` commands: add the marketplace, install the
+ * plugin, and hand the plugin a seat key. Every command is shown before it
+ * runs. The key is read without echo, goes to Claude Code on stdin, and is
+ * never placed in argv, printed, or written to a file by this code.
+ *
+ * `--gateway` also points Claude Code's model requests at the Sanction
+ * gateway: the seat key goes into the macOS Keychain (on stdin again) and two
+ * entries are set in Claude Code's user settings. Nothing is changed until the
+ * gateway has answered that this seat can be paid for.
  *
  * All side effects go through `InitIo`, so the flow is tested without a
- * terminal, a browser, the network, or Claude Code.
+ * terminal, a browser, the network, the Keychain, or Claude Code.
  */
 
 export type RunResult = { code: number; stdout: string; stderr: string }
@@ -24,9 +29,16 @@ export type InitIo = {
   open(url: string): Promise<boolean>
   /** GET with the key in `x-api-key`; resolves to the HTTP status, or 0 when unreachable. */
   check(url: string, key: string): Promise<number>
+  /** POST a body; resolves to the status and response text, status 0 when unreachable. */
+  post(url: string, headers: Record<string, string>, body: string): Promise<{ status: number; body: string }>
+  /** A file's text, or null when it does not exist. */
+  readFile(path: string): Promise<string | null>
+  writeFile(path: string, text: string): Promise<void>
   env: Record<string, string | undefined>
   nodeVersion: string
   interactive: boolean
+  platform: string
+  home: string
 }
 
 export const MARKETPLACE = "ericlovold/sanction"
@@ -34,6 +46,13 @@ export const PLUGIN = "sanction@sanction"
 export const KEY_OPTION = "sanction_agent_key"
 export const SEAT_PAGE = "https://getsanction.com/dashboard/connect/claude-code"
 export const KEY_CHECK = "https://getsanction.com/api/v1/wallets/stats"
+export const GATEWAY_URL = "https://getsanction.com/api/gateway/anthropic"
+export const GATEWAY_PROBE = `${GATEWAY_URL}/v1/messages/count_tokens`
+export const GATEWAY_DOCS = "https://github.com/ericlovold/sanction/blob/main/docs/GATEWAY.md#claude-code"
+export const KEYCHAIN_SERVICE = "sanction-seat-key"
+const KEYCHAIN_READ = ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"]
+/** What Claude Code runs to fetch its credential. It prints the seat key. */
+export const KEY_HELPER = `security ${KEYCHAIN_READ.join(" ")}`
 const MIN_CLAUDE = [2, 1, 295]
 const MIN_NODE = 20
 
@@ -47,11 +66,15 @@ const CONFIGURE_READ = ["plugin", "configure", PLUGIN, "--json"]
 const CONFIGURE_WRITE = ["plugin", "configure", PLUGIN, "--values-stdin", "--json"]
 
 const USAGE = [
-  "Usage: npx sanction-mcp init [--yes] [--no-open]",
+  "Usage: npx sanction-mcp init [--gateway] [--yes] [--no-open]",
   "",
   "Sets up the Sanction plugin for Claude Code: adds the marketplace, installs",
   "the plugin, and stores a seat key in Claude Code's secure storage.",
   "",
+  "  --gateway  Also send Claude Code's model requests through the Sanction",
+  "             gateway, so the seat's budget is a hard stop (macOS only).",
+  "             Usage is then paid by the wallet's stored Anthropic key at API",
+  "             prices, not by your Claude login.",
   "  --yes      Run the commands without asking first.",
   "  --no-open  Print the seat page address instead of opening a browser.",
   "",
@@ -65,13 +88,16 @@ function atLeast(found: number[], wanted: number[]): boolean {
   return true
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value)
+
 /** Claude Code prints one JSON object, sometimes after progress lines. */
 function parseJson(stdout: string): Record<string, unknown> | null {
   const text = stdout.trim()
   for (const candidate of [text, text.slice(text.lastIndexOf("\n{") + 1), text.split("\n").at(-1) ?? ""]) {
     try {
       const value: unknown = JSON.parse(candidate)
-      if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>
+      if (isObject(value)) return value
     } catch { /* try the next shape */ }
   }
   return null
@@ -86,6 +112,44 @@ export function keyProblem(value: string): string | null {
   return null
 }
 
+/**
+ * Why the gateway cannot serve this seat, or null when it can.
+ *
+ * The probe is an empty token-count request: it generates nothing and costs
+ * nothing. The gateway refuses it itself when the seat key is unknown, the
+ * budget is spent, or the wallet has no Anthropic key. Otherwise it reaches
+ * Anthropic, which checks the credential before the body, so Anthropic's
+ * `invalid_request_error` is the one answer that proves the whole path.
+ */
+export function gatewayProblem(probe: { status: number; body: string }): string | null {
+  const parsed = parseJson(probe.body)
+  const code = typeof parsed?.code === "string" ? parsed.code : ""
+  const upstream = parsed?.type === "error" && isObject(parsed.error) && typeof parsed.error.type === "string" ? parsed.error.type : ""
+  if (probe.status === 400 && upstream === "invalid_request_error") return null
+  if (probe.status === 0) return "Sanction could not be reached."
+  if (code === "PROVIDER_NOT_CONNECTED") return "This wallet has no Anthropic key stored. A wallet admin adds one under Dashboard → Providers; then run this again."
+  if (code === "PROVIDER_KEY_UNREADABLE" || upstream === "authentication_error" || upstream === "permission_error") {
+    return "The wallet's stored Anthropic key did not work. A wallet admin reconnects Anthropic under Dashboard → Providers; then run this again."
+  }
+  if (probe.status === 402) return "This seat's budget is already used up, so Claude Code would stop on its first request."
+  if (probe.status === 401) return "The gateway does not recognise that seat key."
+  return `The gateway could not confirm this seat (HTTP ${probe.status}).`
+}
+
+type Settings = { path: string; value: Record<string, unknown> }
+
+/** Claude Code's user settings, or a sentence saying why they cannot be edited. */
+async function readSettings(io: InitIo): Promise<Settings | string> {
+  const path = `${io.env.CLAUDE_CONFIG_DIR?.trim() || `${io.home}/.claude`}/settings.json`
+  let text: string | null
+  try { text = await io.readFile(path) } catch { return `Could not read ${path}.` }
+  if (text === null || !text.trim()) return { path, value: {} }
+  let value: unknown
+  try { value = JSON.parse(text) } catch { return `${path} is not valid JSON, so it was left alone.` }
+  if (!isObject(value) || (value.env !== undefined && !isObject(value.env))) return `${path} is not in the expected shape, so it was left alone.`
+  return { path, value }
+}
+
 const show = (args: string[]) => `claude ${args.filter(arg => arg !== "--json").join(" ")}`
 const yes = (answer: string) => /^y(es)?$/i.test(answer.trim())
 
@@ -93,9 +157,10 @@ export async function runInit(argv: string[], io: InitIo): Promise<number> {
   const flags = new Set(argv)
   if (flags.has("--help") || flags.has("-h")) { io.print(USAGE); return 0 }
   for (const flag of flags) {
-    if (flag !== "--yes" && flag !== "--no-open") { io.print(`Unknown option: ${flag}\n\n${USAGE}`); return 2 }
+    if (flag !== "--yes" && flag !== "--no-open" && flag !== "--gateway") { io.print(`Unknown option: ${flag}\n\n${USAGE}`); return 2 }
   }
   const assumeYes = flags.has("--yes")
+  const gateway = flags.has("--gateway")
 
   // 1. Preconditions. The plugin's hook runs on Node and needs a Claude Code
   // new enough to block the command when the hook fails.
@@ -108,11 +173,30 @@ export async function runInit(argv: string[], io: InitIo): Promise<number> {
     io.print(`Claude Code ${MIN_CLAUDE.join(".")} or newer is required; this is ${found[0]}. Update it, then run this again.`)
     return 1
   }
+  // The gateway's own preconditions also fail here, before anything changes.
+  let settingsPath = ""
+  if (gateway) {
+    if (io.platform !== "darwin") {
+      io.print("--gateway keeps the seat key in the macOS Keychain and is not available on this system yet.")
+      io.print(`Run init without it, then follow ${GATEWAY_DOCS}`)
+      return 1
+    }
+    const settings = await readSettings(io)
+    if (typeof settings === "string") { io.print(settings); return 1 }
+    settingsPath = settings.path
+  }
 
   // 2. Say exactly what will run, and get a yes.
-  io.print("This sets up the Sanction plugin for Claude Code. It will run:")
+  io.print(`This sets up the Sanction plugin for Claude Code${gateway ? " and turns on the Sanction gateway" : ""}. It will run:`)
   for (const step of STEPS) io.print(`  ${show(step.args)}`)
   io.print(`  ${show(CONFIGURE_WRITE)}   (your seat key, on stdin)`)
+  if (gateway) {
+    io.print(`  security -i   (add-generic-password -s ${KEYCHAIN_SERVICE}, with your seat key, on stdin)`)
+    io.print(`and set two entries in ${settingsPath}:`)
+    io.print(`  env.ANTHROPIC_BASE_URL = ${GATEWAY_URL}`)
+    io.print(`  apiKeyHelper = ${KEY_HELPER}`)
+    io.print("After that, Claude Code's model usage is paid by your wallet's stored Anthropic key at API prices, not by your Claude login.")
+  }
   io.print("")
   if (!assumeYes) {
     if (!io.interactive) { io.print("Not a terminal. Run it again with --yes to proceed without the question."); return 1 }
@@ -132,12 +216,25 @@ export async function runInit(argv: string[], io: InitIo): Promise<number> {
   }
 
   // 4. The key. Leave an existing one alone unless the person says otherwise.
+  const done = (key: string) => gateway ? finishWithGateway(io, key, assumeYes) : finish(io)
   const before = parseJson((await io.run("claude", CONFIGURE_READ)).stdout)
   const alreadySet = Array.isArray(before?.configured) && before.configured.includes(KEY_OPTION)
   let key = io.env.SANCTION_AGENT_KEY?.trim() ?? ""
+  // The gateway needs the key itself. Claude Code does not hand back the one
+  // it stored; the Keychain does, if an earlier run put it there.
+  let inKeychain = ""
+  if (gateway && !key) {
+    const item = await io.run("security", KEYCHAIN_READ)
+    const value = item.code === 0 ? item.stdout.trim() : ""
+    if (!keyProblem(value)) inKeychain = value
+  }
   if (alreadySet && !key) {
-    const replace = !assumeYes && io.interactive && yes(await io.ask("A seat key is already stored. Replace it? [y/N] "))
-    if (!replace) { io.print("Kept the stored key."); return finish(io) }
+    if (gateway && !inKeychain) {
+      io.print("A seat key is already stored, but the gateway needs it too and Claude Code does not hand it back.")
+    } else {
+      const replace = !assumeYes && io.interactive && yes(await io.ask("A seat key is already stored. Replace it? [y/N] "))
+      if (!replace) { io.print("Kept the stored key."); return done(inKeychain) }
+    }
   }
   if (key) {
     const problem = keyProblem(key)
@@ -172,7 +269,7 @@ export async function runInit(argv: string[], io: InitIo): Promise<number> {
     return 1
   }
   io.print("Key stored in Claude Code's secure storage.")
-  return finish(io)
+  return done(key)
 }
 
 async function finish(io: InitIo): Promise<number> {
@@ -182,8 +279,70 @@ async function finish(io: InitIo): Promise<number> {
     return 1
   }
   io.print("")
-  io.print("Done. Start a new Claude Code session (or run /reload-plugins) and ask it to run:")
+  io.print("The plugin is set up. Start a new Claude Code session (or run /reload-plugins) and ask it to run:")
   io.print("  git push --dry-run")
   io.print("It is blocked until you approve that request in Sanction. Retry it in the same session and it runs once.")
   return 0
+}
+
+/** The plugin's result stands on its own; a gateway that was not turned on makes the run fail. */
+async function finishWithGateway(io: InitIo, key: string, assumeYes: boolean): Promise<number> {
+  const plugin = await finish(io)
+  if (plugin !== 0) return plugin
+  io.print("")
+  return (await turnOnGateway(io, key, assumeYes)) ? 0 : 1
+}
+
+async function turnOnGateway(io: InitIo, key: string, assumeYes: boolean): Promise<boolean> {
+  const unchanged = "Claude Code's settings and the Keychain were not changed."
+
+  // 1. Ask the gateway before touching anything: settings that point Claude
+  // Code at a gateway that cannot pay for it would stop Claude Code working.
+  const problem = gatewayProblem(await io.post(GATEWAY_PROBE, { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": key }, "{}"))
+  if (problem) { io.print(`The gateway was not turned on. ${problem}`); io.print(unchanged); return false }
+
+  // 2. Read the settings again: installing the plugin writes to this file.
+  const settings = await readSettings(io)
+  if (typeof settings === "string") { io.print(`The gateway was not turned on. ${settings}`); io.print(unchanged); return false }
+  const { path, value } = settings
+  const env = isObject(value.env) ? value.env : {}
+  const clashes = [
+    value.apiKeyHelper !== undefined && value.apiKeyHelper !== KEY_HELPER ? "apiKeyHelper" : "",
+    env.ANTHROPIC_BASE_URL !== undefined && env.ANTHROPIC_BASE_URL !== GATEWAY_URL ? "env.ANTHROPIC_BASE_URL" : "",
+  ].filter(Boolean)
+  if (clashes.length > 0) {
+    const replace = !assumeYes && io.interactive && yes(await io.ask(`${path} already sets ${clashes.join(" and ")} to something else. Replace? [y/N] `))
+    if (!replace) { io.print(`The gateway was not turned on: ${path} already sets ${clashes.join(" and ")}, and it was left as it is.`); io.print(unchanged); return false }
+  }
+
+  // 3. The Keychain, on stdin so the key is in no argument list. The key's
+  // alphabet (see keyProblem) and the account's need no quoting.
+  const account = /^[A-Za-z0-9._-]{1,64}$/.test(io.env.USER ?? "") ? io.env.USER : "sanction"
+  const added = await io.run("security", ["-i"], `add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${account} -w ${key}\n`)
+  const readBack = await io.run("security", KEYCHAIN_READ)
+  if (added.code !== 0 || readBack.code !== 0 || readBack.stdout.trim() !== key) {
+    io.print("The gateway was not turned on. The macOS Keychain did not store the key.")
+    io.print("Claude Code's settings were not changed.")
+    return false
+  }
+
+  // 4. The two settings, with everything else in the file kept.
+  try {
+    await io.writeFile(path, JSON.stringify({ ...value, env: { ...env, ANTHROPIC_BASE_URL: GATEWAY_URL }, apiKeyHelper: KEY_HELPER }, null, 2) + "\n")
+  } catch {
+    io.print(`The gateway was not turned on. Could not write ${path}.`)
+    io.print(`The seat key is in the Keychain; remove it with: security delete-generic-password -s ${KEYCHAIN_SERVICE}`)
+    return false
+  }
+
+  io.print("The gateway is on. New Claude Code sessions send model requests through Sanction, paid by your wallet's stored Anthropic key at API prices.")
+  io.print(`  Settings: ${path} (env.ANTHROPIC_BASE_URL and apiKeyHelper)`)
+  io.print(`  Seat key: Keychain item ${KEYCHAIN_SERVICE}`)
+  io.print("When the seat's budget cannot cover a request, Claude Code shows API Error 402. Each request reserves its largest possible cost first, so leave headroom.")
+  for (const name of ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]) {
+    if (io.env[name]) io.print(`${name} is set in this shell. Claude Code uses it instead of the seat key, and the gateway then refuses the request; unset it.`)
+  }
+  io.print("To turn it off, remove those two settings and run:")
+  io.print(`  security delete-generic-password -s ${KEYCHAIN_SERVICE}`)
+  return true
 }

@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process"
+import { mkdir, readFile as readFileText, writeFile as writeFileText } from "node:fs/promises"
+import { homedir } from "node:os"
+import { dirname } from "node:path"
 import { createInterface } from "node:readline"
 import type { InitIo, RunResult } from "./mcpInit"
 
@@ -68,11 +71,38 @@ export function nodeIo(): InitIo {
     }
   }
 
+  const post = async (url: string, headers: Record<string, string>, body: string) => {
+    try {
+      const response = await fetch(url, { method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(15000) })
+      return { status: response.status, body: (await response.text()).slice(0, 4000) }
+    } catch {
+      return { status: 0, body: "" }
+    }
+  }
+
+  const readFile = async (path: string) => {
+    try {
+      return await readFileText(path, "utf8")
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+      throw error
+    }
+  }
+
+  // Written in place, not by rename: a settings file that is a symlink into a
+  // dotfiles repository stays one, and its mode is kept.
+  const writeFile = async (path: string, text: string) => {
+    await mkdir(dirname(path), { recursive: true })
+    await writeFileText(path, text)
+  }
+
   return {
-    run, ask, askSecret, open, check,
+    run, ask, askSecret, open, check, post, readFile, writeFile,
     print: (line) => process.stdout.write(line + "\n"),
     env: process.env,
     nodeVersion: process.version,
     interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    platform: process.platform,
+    home: homedir(),
   }
 }

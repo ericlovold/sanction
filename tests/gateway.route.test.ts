@@ -488,6 +488,29 @@ describe("gateway provider-key injection (Providers page)", () => {
     expect(global.fetch).not.toHaveBeenCalled()
   })
 
+  // `npx sanction-mcp init --gateway` relies on this before it changes Claude
+  // Code's settings: an empty token-count request reserves nothing, is not
+  // refused by the gateway, and reaches Anthropic with the stored key, so
+  // Anthropic's answer says whether that key works.
+  it("relays an empty count_tokens request with the stored key and no reservation", async () => {
+    dbMock.agent.findUnique.mockResolvedValue(AGENT)
+    stored("provider:anthropic")
+    const rejected = JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "model: Field required" } })
+    const fetchMock = vi.fn(async () => new Response(rejected, { status: 400, headers: { "content-type": "application/json" } }))
+    global.fetch = fetchMock as never
+    const probe = new NextRequest("https://test.local/api/gateway/anthropic/v1/messages/count_tokens", {
+      method: "POST", headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": KEY }, body: "{}",
+    })
+    const res = await gateway(probe, params("anthropic", "v1/messages/count_tokens"))
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual(JSON.parse(rejected))
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe("https://api.anthropic.com/v1/messages/count_tokens")
+    expect(new Headers(init.headers as HeadersInit).get("x-api-key")).toBe("vaulted-provider-key")
+    expect(new TextDecoder().decode(init.body as ArrayBuffer)).toBe("{}")
+    expect(reserveGatewayBudget).not.toHaveBeenCalled()
+  })
+
   it("never forwards a seat key that was sent beside a real provider key", async () => {
     dbMock.agent.findUnique.mockResolvedValue(AGENT)
     const fetchMock = okFetch()
