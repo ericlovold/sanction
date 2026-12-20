@@ -328,6 +328,7 @@ export default async function SpendPage({ searchParams }: {
         detail: a.spend > 0 ? `${fmtUsd(a.spend)} in purchases` : undefined,
         share: agentShare[i],
         href: `/dashboard/agents#seat-${a.id}`,
+        runsHref: view.isSession ? `/dashboard/spend/runs/${encodeURIComponent(a.id)}` : undefined,
         chip: a.override ? `Own limits: ${a.override}` : undefined,
       })),
       empty: s.agentList.length === 0
