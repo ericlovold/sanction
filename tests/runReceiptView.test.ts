@@ -1,8 +1,8 @@
 import { expect, it } from "vitest"
-import { compareRuns, runCost } from "@/lib/runReceiptView"
+import { compareRuns, runCost, runBaseline, modelChanges } from "@/lib/runReceiptView"
 
 const run = {
-  runId: "example", startedAt: new Date("2026-12-15T00:00:00Z"),
+  models: [], runId: "example", startedAt: new Date("2026-12-15T00:00:00Z"),
   settled: 14, pending: 0, released: 0, denied: 0, uncertain: 0, costUsd: 1.815505, complete: true,
 }
 
@@ -24,4 +24,24 @@ it("distinguishes zero, unknown and very small charges", () => {
   expect(runCost(null)).toBe("Unknown")
   expect(runCost(0)).toBe("$0.00")
   expect(runCost(0.0000001)).toBe("<$0.000001")
+})
+
+it("flags twice the median of the last 3–7 comparable agent runs", () => {
+  const past = [1, 1, 5, 3].map(costUsd => ({ ...run, costUsd }))
+  const high = { ...run, costUsd: 4 }
+  expect(runBaseline(high, past.slice(0, 2))).toBeNull()
+  expect(runBaseline(high, [{ ...run, denied: 1 }, ...past])).toEqual({ count: 4, median: 2, unusual: true })
+  expect(runBaseline(run, past)?.unusual).toBe(false)
+  expect(runBaseline({ ...high, complete: false }, past)).toBeNull()
+  expect(runBaseline(high, [...past, ...past])?.count).toBe(7)
+  expect(runBaseline(high, past.map(r => ({ ...r, costUsd: 0 })))?.unusual).toBe(false)
+})
+
+it("keeps removed models and separates providers, suppressing incomplete comparisons", () => {
+  const m = { provider: "a", model: "x", costUsd: 1, tokensIn: 1, tokensOut: 1, cacheReadTokens: null, cacheWriteTokens: null, calls: 1 }
+  const old = { ...m, provider: "b" }
+  const latest = { ...run, models: [m] }
+  const previous = { ...run, models: [old] }
+  expect(modelChanges(latest, previous)).toEqual([{ current: m }, { before: old }])
+  expect(modelChanges(latest, { ...previous, complete: false })).toEqual([{ current: m }])
 })

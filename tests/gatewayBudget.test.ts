@@ -532,6 +532,21 @@ describe("gateway settlement", () => {
   it("prices cache writes and reads from the frozen input rate", async () => {
     const usage = { ...USAGE, tokensIn: 1000, tokensOut: 0, cacheWriteTokens: 400, cacheWrite1hTokens: 100, cacheReadTokens: 200 }
     expect(await resolveGatewayBudget(reservation.id, usage, true)).toBe(0.002985)
+    const counts = { cacheReadTokens: 200, cacheWriteTokens: 400, tokensIn: 1000 }
+    const { create, update } = dbMock.tokenLog.upsert.mock.calls[0][0]
+    expect(create).toMatchObject(counts)
+    expect(update).toMatchObject(counts)
+  })
+
+  it("distinguishes reported zero cache reads from missing writes", async () => {
+    await resolveGatewayBudget(reservation.id, { ...USAGE, cacheReadTokens: 0 }, true)
+    expect(dbMock.tokenLog.upsert.mock.calls[0][0].create).toMatchObject({ cacheReadTokens: 0, cacheWriteTokens: null })
+  })
+
+  it("leaves cache counts unknown for other providers", async () => {
+    reservation.provider = "gemini"
+    await resolveGatewayBudget(reservation.id, { ...USAGE, cacheReadTokens: 0, cacheWriteTokens: 0 }, true)
+    expect(dbMock.tokenLog.upsert.mock.calls[0][0].create).toMatchObject({ cacheReadTokens: null, cacheWriteTokens: null })
   })
 
   it.each([

@@ -416,7 +416,15 @@ export async function resolveGatewayBudget(reservationId: string, usage: Gateway
     if (complete && cost < reservation.observedUsd) throw new Error("Final gateway usage contradicts an earlier observation")
     const observedUsd = Math.max(reservation.observedUsd, cost)
     const now = new Date()
-    const logData = { model: reservation.model, tokensIn: usage.tokensIn, tokensOut: usage.tokensOut, costUsd: observedUsd, taskLabel: `gateway:${reservation.provider}` }
+    const logData = {
+      model: reservation.model,
+      tokensIn: usage.tokensIn,
+      tokensOut: usage.tokensOut,
+      cacheReadTokens: reservation.provider === "anthropic" ? usage.cacheReadTokens ?? null : null,
+      cacheWriteTokens: reservation.provider === "anthropic" ? usage.cacheWriteTokens ?? null : null,
+      costUsd: observedUsd,
+      taskLabel: `gateway:${reservation.provider}`,
+    }
     await tx.tokenLog.upsert({
       where: { gatewayReservationId: reservationId },
       create: { agentId: reservation.agentId, gatewayReservationId: reservationId, ...logData, createdAt: now },

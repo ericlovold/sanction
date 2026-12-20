@@ -1,6 +1,18 @@
 import { db } from "@/lib/db"
 
+export type GatewayRunModel = {
+  provider: string
+  model: string
+  calls: number
+  tokensIn: number
+  tokensOut: number
+  cacheReadTokens: number | null
+  cacheWriteTokens: number | null
+  costUsd: number
+}
+
 export type GatewayRun = {
+  models: GatewayRunModel[]
   runId: string
   startedAt: Date
   settled: number
@@ -35,8 +47,15 @@ export async function getGatewayRuns(walletId: string, agentId: string) {
       GROUP BY "runId"
       ORDER BY "startedAt" DESC, "runId"
       LIMIT ${pageSize + 1}
-    ), receipts AS (
-      SELECT a."runId", a."startedAt", a.denied,
+    ), per_model AS (
+      SELECT a."runId", a."startedAt", a.denied, r.provider, l.model,
+        count(l.id) AS calls,
+        sum(l."tokensIn") AS "tokensIn", sum(l."tokensOut") AS "tokensOut",
+        -- A partial cache count would understate usage. Preserve explicit zeros.
+        CASE WHEN count(l."cacheReadTokens") = count(l.id)
+          THEN sum(l."cacheReadTokens") END AS "cacheReadTokens",
+        CASE WHEN count(l."cacheWriteTokens") = count(l.id)
+          THEN sum(l."cacheWriteTokens") END AS "cacheWriteTokens",
         count(*) FILTER (WHERE r.status = 'settled')::int AS settled,
         count(*) FILTER (WHERE r.status = 'pending')::int AS pending,
         count(*) FILTER (WHERE r.status = 'uncertain')::int AS uncertain,
@@ -44,16 +63,26 @@ export async function getGatewayRuns(walletId: string, agentId: string) {
         count(r.id) = count(*) FILTER (
           WHERE r.status = 'released' OR (r.status = 'settled' AND l.id IS NOT NULL)
         ) AS complete,
-        sum(l."costUsd"::numeric)::float8 AS recorded
+        sum(l."costUsd"::numeric) AS recorded
       FROM recent a
       LEFT JOIN "GatewayReservation" r ON r."runId" = a."runId"
         AND r."walletId" = ${walletId} AND r."agentId" = ${agentId}
       LEFT JOIN "TokenLog" l ON l."gatewayReservationId" = r.id AND l."agentId" = r."agentId"
-      GROUP BY a."runId", a."startedAt", a.denied
+      GROUP BY a."runId", a."startedAt", a.denied, r.provider, l.model
     )
-    SELECT "runId", "startedAt", denied, settled, pending, uncertain, released, complete,
-      coalesce(recorded, CASE WHEN complete THEN 0 END) AS "costUsd"
-    FROM receipts
+    SELECT "runId", "startedAt", denied,
+      sum(settled)::int AS settled, sum(pending)::int AS pending,
+      sum(uncertain)::int AS uncertain, sum(released)::int AS released,
+      bool_and(complete) AS complete,
+      coalesce(sum(recorded), CASE WHEN bool_and(complete) THEN 0 END)::float8 AS "costUsd",
+      coalesce(jsonb_agg(jsonb_build_object(
+        'provider', provider, 'model', model, 'calls', calls,
+        'tokensIn', "tokensIn", 'tokensOut', "tokensOut",
+        'cacheReadTokens', "cacheReadTokens", 'cacheWriteTokens', "cacheWriteTokens",
+        'costUsd', recorded
+      ) ORDER BY recorded DESC, provider, model) FILTER (WHERE calls > 0), '[]'::jsonb) AS models
+    FROM per_model
+    GROUP BY "runId", "startedAt", denied
     ORDER BY "startedAt" DESC, "runId"
   `
   return { runs: rows.slice(0, pageSize), hasMore: rows.length > pageSize }

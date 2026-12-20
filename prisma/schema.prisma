@@ -498,6 +498,9 @@ model TokenLog {
   model     String
   tokensIn  Int
   tokensOut Int
+  // Subsets of tokensIn. Null means the provider count is unknown.
+  cacheReadTokens  Int?
+  cacheWriteTokens Int?
   costUsd   Float
   taskLabel String?
   createdAt DateTime @default(now())
