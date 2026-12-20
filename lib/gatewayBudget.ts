@@ -1,3 +1,4 @@
+import { hasTokenCacheColumns } from "./tokenCacheColumns"
 import { db } from "./db"
 import { Prisma } from "./generated/prisma/client"
 import { inheritedTokenDefaults, type WalletBudgetNode } from "./cascadeBudget"
@@ -382,7 +383,7 @@ export async function recordTokenUsageUnderBudget(agent: GatewayBudgetAgent, usa
     const now = new Date()
     const verdict = await checkBudget(tx, current, usage.costUsd, chain, now)
     if (verdict.exhausted) return verdict
-    const log = await tx.tokenLog.create({ data: { agentId: agent.id, ...usage, createdAt: now } })
+    const log = await tx.tokenLog.create({ select: { id: true }, data: { agentId: agent.id, ...usage, createdAt: now } })
     return { ...verdict, logId: log.id }
   }, { isolationLevel: "ReadCommitted" })
 }
@@ -420,12 +421,15 @@ export async function resolveGatewayBudget(reservationId: string, usage: Gateway
       model: reservation.model,
       tokensIn: usage.tokensIn,
       tokensOut: usage.tokensOut,
-      cacheReadTokens: reservation.provider === "anthropic" ? usage.cacheReadTokens ?? null : null,
-      cacheWriteTokens: reservation.provider === "anthropic" ? usage.cacheWriteTokens ?? null : null,
+      ...(await hasTokenCacheColumns(tx) ? {
+        cacheReadTokens: reservation.provider === "anthropic" ? usage.cacheReadTokens ?? null : null,
+        cacheWriteTokens: reservation.provider === "anthropic" ? usage.cacheWriteTokens ?? null : null,
+      } : {}),
       costUsd: observedUsd,
       taskLabel: `gateway:${reservation.provider}`,
     }
     await tx.tokenLog.upsert({
+      select: { id: true },
       where: { gatewayReservationId: reservationId },
       create: { agentId: reservation.agentId, gatewayReservationId: reservationId, ...logData, createdAt: now },
       update: {

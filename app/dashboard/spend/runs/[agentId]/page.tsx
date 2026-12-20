@@ -77,6 +77,7 @@ export default async function RunReceipts({ params }: { params: Promise<{ agentI
   if (!agent) notFound()
   const { runs, hasMore } = await getGatewayRuns(agent.walletId, agentId)
   const [latest, ...history] = runs
+  const previous = history.find(comparable)
   const baseline = latest && runBaseline(latest, history)
   const manage = view.id === agent.walletId && hasRole(view.role, "admin")
   return (
@@ -101,7 +102,7 @@ export default async function RunReceipts({ params }: { params: Promise<{ agentI
                 Agent median {runCost(baseline.median)} across {baseline.count} prior runs with settled calls, complete accounting and no budget denials.
               </p>
             )}
-            <ul className="g-panel"><Receipt run={latest} previous={history[0]} comparison={compareRuns(latest, history[0])} /></ul>
+            <ul className="g-panel"><Receipt run={latest} previous={previous} comparison={compareRuns(latest, previous)} /></ul>
             <p className="pol-hint mt-3">
               Times show the first gateway record for each run ID. Costs include recorded model usage only.
               More calls can arrive even after all existing calls settle. Job completion is tracked by the launcher.

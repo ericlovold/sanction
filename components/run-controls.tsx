@@ -7,7 +7,10 @@ import { saveModelLimit } from "@/app/dashboard/spend/runs/actions"
 type Props = { agentId: string; dailyTokenBudgetUsd: number | null; isActive: boolean }
 
 export function RunControls({ agentId, dailyTokenBudgetUsd, isActive }: Props) {
-  const [message, save, saving] = useActionState(saveModelLimit, "")
+  // A background refresh must not update the comparison behind an open edit.
+  const [{ message, modelLimitCents }, save, saving] = useActionState(saveModelLimit, {
+    message: "", modelLimitCents: dailyTokenBudgetUsd,
+  })
   const [error, disable, stopping] = useActionState(async (_prev: string, form: FormData) => {
     if (!window.confirm("Turn off this agent for all runs? This disables its key and revokes active execution tokens.")) return ""
     await setAgentActiveAction(form)
@@ -22,11 +25,12 @@ export function RunControls({ agentId, dailyTokenBudgetUsd, isActive }: Props) {
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <form action={save} className="flex flex-wrap items-end gap-2">
           <input type="hidden" name="agent_id" value={agentId} />
+          <input type="hidden" name="original_model_limit_cents" value={modelLimitCents ?? "inherit"} />
           <label className="grid gap-1 text-sm">
             Daily model limit (USD)
             <input className="g-input" name="daily_token_budget_usd" type="number" min="0" step="0.01"
               placeholder="Wallet default" disabled={saving}
-              defaultValue={dailyTokenBudgetUsd === null ? "" : (dailyTokenBudgetUsd / 100).toFixed(2)} />
+              defaultValue={modelLimitCents === null ? "" : (modelLimitCents / 100).toFixed(2)} />
           </label>
           <button className="g-btn g-btn-primary g-btn-sm" disabled={saving || stopping}>
             {saving ? "Saving…" : "Save limit"}

@@ -448,6 +448,7 @@ export function makeStreamMeter(provider: string) {
 export async function meterUsage(agentId: string, provider: string, usage: GatewayUsage): Promise<number> {
   const cost = costUsd(usage.model, usage.tokensIn, usage.tokensOut, usage)
   await db.tokenLog.create({
+    select: { id: true },
     data: {
       agentId,
       model: usage.model,

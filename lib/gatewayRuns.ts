@@ -1,3 +1,5 @@
+import { Prisma } from "./generated/prisma/client"
+import { hasTokenCacheColumns } from "./tokenCacheColumns"
 import { db } from "@/lib/db"
 
 export type GatewayRunModel = {
@@ -29,6 +31,13 @@ const pageSize = 30
 export async function getGatewayRuns(walletId: string, agentId: string) {
   // Page by first activity across both sources before joining usage. A denial
   // can start a run, or be its only record. Keep the whole receipt in one snapshot.
+  const cacheTotals = await hasTokenCacheColumns(db) ? Prisma.sql`
+        -- A partial cache count would understate usage. Preserve explicit zeros.
+        CASE WHEN count(l."cacheReadTokens") = count(l.id)
+          THEN sum(l."cacheReadTokens") END AS "cacheReadTokens",
+        CASE WHEN count(l."cacheWriteTokens") = count(l.id)
+          THEN sum(l."cacheWriteTokens") END AS "cacheWriteTokens"
+    ` : Prisma.sql`NULL::bigint AS "cacheReadTokens", NULL::bigint AS "cacheWriteTokens"`
   const rows = await db.$queryRaw<GatewayRun[]>`
     WITH events AS (
       SELECT "runId", "createdAt", false AS denial
@@ -51,11 +60,7 @@ export async function getGatewayRuns(walletId: string, agentId: string) {
       SELECT a."runId", a."startedAt", a.denied, r.provider, l.model,
         count(l.id) AS calls,
         sum(l."tokensIn") AS "tokensIn", sum(l."tokensOut") AS "tokensOut",
-        -- A partial cache count would understate usage. Preserve explicit zeros.
-        CASE WHEN count(l."cacheReadTokens") = count(l.id)
-          THEN sum(l."cacheReadTokens") END AS "cacheReadTokens",
-        CASE WHEN count(l."cacheWriteTokens") = count(l.id)
-          THEN sum(l."cacheWriteTokens") END AS "cacheWriteTokens",
+        ${cacheTotals},
         count(*) FILTER (WHERE r.status = 'settled')::int AS settled,
         count(*) FILTER (WHERE r.status = 'pending')::int AS pending,
         count(*) FILTER (WHERE r.status = 'uncertain')::int AS uncertain,

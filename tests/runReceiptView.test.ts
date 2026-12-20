@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { compareRuns, runCost, runBaseline, modelChanges } from "@/lib/runReceiptView"
+import { comparable, compareRuns, runCost, runBaseline, modelChanges } from "@/lib/runReceiptView"
 
 const run = {
   models: [], runId: "example", startedAt: new Date("2026-12-15T00:00:00Z"),
@@ -44,4 +44,12 @@ it("keeps removed models and separates providers, suppressing incomplete compari
   const previous = { ...run, models: [old] }
   expect(modelChanges(latest, previous)).toEqual([{ current: m }, { before: old }])
   expect(modelChanges(latest, { ...previous, complete: false })).toEqual([{ current: m }])
+})
+
+it("skips denied and incomplete receipts without removing them from the history", () => {
+  const history = [{ ...run, denied: 1 }, { ...run, complete: false }, run]
+  const prior = history.find(comparable)
+  expect(prior).toBe(run)
+  expect(compareRuns({ ...run, costUsd: 2 }, prior)).toContain("previous comparable run")
+  expect(history).toHaveLength(3)
 })
