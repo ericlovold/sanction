@@ -86,9 +86,10 @@ it("keeps the receipt in the alert wallet after the agent moves", async () => {
   expect(html).not.toContain("Manage agent")
 })
 
-it("shows the alert receipt without controls for a viewer", async () => {
+it.each(["pause", "budget"])("shows the %s alert receipt without controls for a viewer", async intent => {
   session.mockResolvedValueOnce({ id: "w", name: "Team", isSession: true, role: "viewer" })
-  const html = await renderAlert("pause")
+  const html = await renderAlert(intent)
+  expect(html).toContain("Only a wallet owner or admin can change this agent.")
   expect(html).toContain("Run ID " + runId)
   expect(html).toContain("View agent")
   expect(html).not.toContain("Manage agent")
