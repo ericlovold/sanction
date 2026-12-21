@@ -192,6 +192,7 @@ function KeyRow({ agent, editable, startOpen, asOf }: { agent: ConsoleAgent; edi
                 </button>
                 <form action={setAgentActiveAction} className="seat-inline seat-push">
                   <input type="hidden" name="agent_id" value={agent.id} />
+                  <input type="hidden" name="wallet_id" value={agent.walletId} />
                   <input type="hidden" name="active" value={agent.isActive ? "false" : "true"} />
                   <button type="submit" className={`g-btn g-btn-quiet g-btn-sm${agent.isActive ? " seat-danger" : ""}`}>
                     <Power className="size-3.5" />

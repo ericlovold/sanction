@@ -85,7 +85,8 @@ export async function setAgentActiveAction(form: FormData): Promise<void> {
   const agentId = String(form.get("agent_id") ?? "")
   const active = String(form.get("active") ?? "") === "true"
   const owned = await ownedAgent(agentId)
-  if (!owned) return
+  // A wallet switch in another tab must invalidate a form from the old wallet.
+  if (!owned || form.get("wallet_id") !== owned.wallet.id) return
   await withTenant(owned.wallet.id, async (tx) => {
     const res = await tx.agent.updateMany({ where: { id: agentId, walletId: owned.wallet.id }, data: { isActive: active } })
     if (res.count !== 1) return

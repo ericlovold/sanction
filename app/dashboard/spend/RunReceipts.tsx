@@ -80,7 +80,7 @@ export async function renderRunReceipts({
   const baseline = selected && runBaseline(selected, history)
   const manage = view.id === walletId && hasRole(view.role, "admin")
   const controls = agent && manage ? (
-    <RunControls key={agentId + (intent ?? "")} agentId={agentId} agentName={agent.name}
+    <RunControls key={`${walletId}:${agentId}:${intent ?? ""}`} walletId={walletId} agentId={agentId} agentName={agent.name}
       dailyTokenBudgetUsd={agent.dailyTokenBudgetUsd} isActive={agent.isActive} intent={intent} />
   ) : intent ? (
     <p role="status" className="g-panel sp-review">

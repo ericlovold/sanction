@@ -5,6 +5,7 @@ import { setAgentActiveAction } from "@/app/dashboard/keys/actions"
 import { saveModelLimit } from "@/app/dashboard/spend/runs/actions"
 
 type Props = {
+  walletId: string
   agentId: string
   agentName: string
   dailyTokenBudgetUsd: number | null
@@ -12,7 +13,7 @@ type Props = {
   intent?: "pause" | "budget"
 }
 
-export function RunControls({ agentId, agentName, dailyTokenBudgetUsd, isActive, intent }: Props) {
+export function RunControls({ walletId, agentId, agentName, dailyTokenBudgetUsd, isActive, intent }: Props) {
   // A background refresh must not update the comparison behind an open edit.
   const [{ message, modelLimitCents }, save, saving] = useActionState(saveModelLimit, {
     message: "", modelLimitCents: dailyTokenBudgetUsd,
@@ -40,6 +41,7 @@ export function RunControls({ agentId, agentName, dailyTokenBudgetUsd, isActive,
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-3">
         {intent !== "pause" && <form action={save} className="flex flex-wrap items-end gap-2">
+          <input type="hidden" name="wallet_id" value={walletId} />
           <input type="hidden" name="agent_id" value={agentId} />
           <input type="hidden" name="original_model_limit_cents" value={modelLimitCents ?? "inherit"} />
           <label className="grid gap-1 text-sm">
@@ -54,6 +56,7 @@ export function RunControls({ agentId, agentName, dailyTokenBudgetUsd, isActive,
         </form>}
         {intent !== "budget" && (isActive ? (
           <form action={disable}>
+            <input type="hidden" name="wallet_id" value={walletId} />
             <input type="hidden" name="agent_id" value={agentId} />
             <input type="hidden" name="active" value="false" />
             <button className="g-btn g-btn-quiet g-btn-sm seat-danger" disabled={saving || stopping}>

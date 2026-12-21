@@ -139,10 +139,21 @@ describe("kill switches revoke outstanding execution tokens", () => {
     expect(dbMock.executionToken.updateMany).not.toHaveBeenCalled()
   })
 
+  it.each(["previous-wallet", null])("rejects stale or missing wallet %s before pausing", async wallet => {
+    const form = new FormData()
+    form.set("agent_id", AID)
+    form.set("active", "false")
+    if (wallet !== null) form.set("wallet_id", wallet)
+    await setAgentActiveAction(form)
+    expect(dbMock.agent.updateMany).not.toHaveBeenCalled()
+    expect(dbMock.executionToken.updateMany).not.toHaveBeenCalled()
+  })
+
   it("dashboard setAgentActiveAction(false) revokes; reactivation does not", async () => {
     const form = (active: string) => {
       const f = new FormData()
       f.set("agent_id", AID)
+      f.set("wallet_id", WID)
       f.set("active", active)
       return f
     }
@@ -192,6 +203,7 @@ describe("kill switches revoke outstanding execution tokens", () => {
     it("dashboard setAgentActiveAction scopes the write to the wallet", async () => {
       const f = new FormData()
       f.set("agent_id", AID)
+      f.set("wallet_id", WID)
       f.set("active", "false")
       await setAgentActiveAction(f)
       expect(dbMock.agent.updateMany.mock.calls[0][0].where).toEqual({ id: AID, walletId: WID })
