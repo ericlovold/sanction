@@ -42,6 +42,44 @@ question, `--no-open` prints the address instead of opening a browser, and
 is kept unless you choose to replace it. The stored key works with
 `https://getsanction.com`; for a self-hosted instance follow the plugin README.
 
+### A hard budget stop: `--gateway`
+
+```bash
+npx sanction-mcp init --gateway
+```
+
+Also sends Claude Code's model requests through the
+[Sanction gateway](https://github.com/ericlovold/sanction/blob/main/docs/GATEWAY.md#claude-code),
+so a seat's budget stops a session with `API Error: 402`. macOS only for now.
+After the plugin steps it:
+
+1. Asks the gateway whether this seat can be paid for, with a request that
+   costs nothing. If the wallet has no Anthropic key stored, or the budget is
+   already spent, it stops here and changes nothing more.
+2. Stores the seat key in the macOS Keychain (item `sanction-seat-key`), on
+   stdin, so it is on no command line.
+3. Sets `env.ANTHROPIC_BASE_URL` and `apiKeyHelper` in Claude Code's user
+   `settings.json`, keeping everything else in the file. A different
+   `apiKeyHelper` or base URL is replaced only if you say yes.
+
+**This changes who pays.** Usage is then billed to the wallet's stored
+Anthropic key at API prices, not to your Claude login. A set
+`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` overrides the seat key; unset
+it. To turn the gateway off, remove the two settings and run
+`security delete-generic-password -s sanction-seat-key`.
+
+The plugin and the gateway each hold the seat key. Change the seat with
+`init --gateway` so both move together; plain `init` tells you when the
+Keychain still holds another seat's key.
+
+`init --gateway` succeeds only when it was given the seat key, since that is
+the one way it can put the plugin and the gateway on the same seat. Run again
+without the key and it changes nothing of the gateway's and exits non-zero.
+
+One Keychain item serves every Claude Code configuration of a macOS user
+(`CLAUDE_CONFIG_DIR`). `init --gateway` asks before replacing another seat's
+key there, and refuses under `--yes`.
+
 ## Hosted connection (no npm install)
 
 Use `https://getsanction.com/mcp` with a secret `x-api-key` header containing

@@ -1,10 +1,11 @@
 "use client"
 
 import { useActionState, useEffect, useRef, useState } from "react"
+import Link from "next/link"
 import { track } from "@vercel/analytics"
 import { createAgentAction, type CreateAgentState } from "@/app/dashboard/actions"
 import { TestEscalationControl } from "@/components/test-escalation"
-import { CLAUDE_CODE_CONFIGURE_CHECK, CLAUDE_CODE_INSTALL } from "@/lib/claudeCodePlugin"
+import { CLAUDE_CODE_CONFIGURE_CHECK, CLAUDE_CODE_GATEWAY_SETTINGS, CLAUDE_CODE_INSTALL, CLAUDE_CODE_KEYCHAIN_STORE, CLAUDE_CODE_UNSET_OVERRIDES } from "@/lib/claudeCodePlugin"
 
 const initial: CreateAgentState = { ok: false, error: "" }
 
@@ -54,7 +55,7 @@ function Step({ title, children }: { title: string; children: React.ReactNode })
 }
 
 /** Creates a dedicated seat, shows its key once, then walks the install. */
-export function ClaudeCodeSeat() {
+export function ClaudeCodeSeat({ anthropicConnected = false }: { anthropicConnected?: boolean }) {
   const [state, action, pending] = useActionState(createAgentAction, initial)
   const tracked = useRef<string | null>(null)
 
@@ -104,6 +105,20 @@ export function ClaudeCodeSeat() {
       </Step>
       <Step title="5. Try it in Claude Code">
         <p className="text-sm">Ask Claude Code to run <code>git push --dry-run</code> in any repository. The command is blocked until you approve that request. Retry the same command in the same session and working directory, and it runs once.</p>
+      </Step>
+      <Step title="6. Optional: make this seat&rsquo;s budget a hard stop">
+        <p className="text-sm">Send Claude Code&rsquo;s model requests through the Sanction gateway. When this seat&rsquo;s budget cannot cover a request, Claude Code stops with <code>API Error: 402</code>.</p>
+        {anthropicConnected
+          ? <p role="status" className="text-sm">This wallet has an Anthropic key stored, so the gateway can pay for this seat.</p>
+          : <p role="alert" className="add-pop-error">This wallet has no Anthropic key stored. With these settings Claude Code stops working until an admin <Link href="/dashboard/providers" className="underline">connects Anthropic</Link>.</p>}
+        <p className="add-pop-note">macOS. Usage is then paid by the wallet&rsquo;s Anthropic key at API prices, not by your Claude login. Each request reserves its largest possible cost first, so leave headroom.</p>
+        <p className="add-pop-note">Store the key from step 1 in the Keychain. The command prompts for it, so the key stays out of your shell history:</p>
+        <CopyField value={CLAUDE_CODE_KEYCHAIN_STORE} label="Keychain command" />
+        <p className="add-pop-note">If <code>ANTHROPIC_API_KEY</code> or <code>ANTHROPIC_AUTH_TOKEN</code> is set, Claude Code sends it instead of the seat key, and the gateway refuses it. Delete it from your shell profile and from <code>env</code> in any settings file, then clear it in the terminal you start Claude Code from:</p>
+        <CopyField value={CLAUDE_CODE_UNSET_OVERRIDES} label="Unset command" />
+        <p className="add-pop-note">Then add these two entries to <code>~/.claude/settings.json</code>, keeping what is already there:</p>
+        <CopyField value={CLAUDE_CODE_GATEWAY_SETTINGS} label="Settings" />
+        <Link href="/docs/gateway" className="home-link inline-block">Gateway setup and limits</Link>
       </Step>
     </>
   )
