@@ -61,10 +61,38 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("gateway run receipts", () => 
 
     expect(await getGatewayRuns(walletId, agentId)).toEqual({
       runs: [{ runId, startedAt, denied: 2, pending: 1, released: 1, uncertain: 1, settled: 1,
-        complete: false, costUsd: 0.25 }],
+        complete: false, costUsd: 0.25,
+        models: [{ provider: reservation.provider, model, calls: 1, tokensIn: 1, tokensOut: 1,
+          cacheReadTokens: null, cacheWriteTokens: null, costUsd: 0.25 }] }],
       hasMore: false,
     })
     expect(await getGatewayRuns(randomUUID(), agentId)).toEqual({ runs: [], hasMore: false })
+  })
+
+  it("groups linked calls by provider and model, preserving unknown cache totals", async () => {
+    const { agentId, sibling, reservation } = await fixture()
+    const runId = randomUUID()
+    const call = { ...reservation, runId, status: "settled" }
+    const rows = await db.gatewayReservation.createManyAndReturn({ data: [
+      call, call, { ...call, provider: "other" }, { ...call, model: "small" },
+      { ...call, agentId: sibling },
+    ] })
+    const usage = { tokensIn: 5, tokensOut: 2, costUsd: 0.25, cacheReadTokens: 0, cacheWriteTokens: 3 }
+    const legacyId = rows.find(r => r.agentId === agentId && r.provider === call.provider && r.model === model)!.id
+    await db.tokenLog.createMany({ data: rows.map(r => ({
+      ...usage, agentId: r.agentId, model: r.model, gatewayReservationId: r.id,
+      cacheReadTokens: r.id === legacyId ? null : 0,
+    })) })
+
+    const { runs } = await getGatewayRuns(walletId, agentId)
+    expect(runs).toHaveLength(1)
+    expect(runs[0]).toMatchObject({ settled: 4, costUsd: 1, complete: true })
+    expect(runs[0].models).toEqual([
+      { provider: call.provider, model, calls: 2, tokensIn: 10, tokensOut: 4,
+        cacheReadTokens: null, cacheWriteTokens: 6, costUsd: 0.5 },
+      { ...usage, provider: call.provider, model: "small", calls: 1 },
+      { ...usage, provider: "other", model, calls: 1 },
+    ])
   })
 
   it("distinguishes missing usage from a complete zero-cost receipt", async () => {
@@ -79,6 +107,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("gateway run receipts", () => 
     await db.authorizationRequest.create({ data: { ...denial, runId: denied } })
     const { runs } = await getGatewayRuns(walletId, agentId)
     expect(runs).toHaveLength(3)
+    expect(runs.map(run => run.models)).toEqual([[], [], []])
     expect(runs).toEqual(expect.arrayContaining([
       expect.objectContaining({ runId: missing, settled: 1, complete: false, costUsd: null }),
       expect.objectContaining({ runId: released, released: 1, complete: true, costUsd: 0 }),

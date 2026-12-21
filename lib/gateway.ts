@@ -36,9 +36,9 @@ function anthropicInput(u: AnthropicUsage): { tokensIn: number } & CacheUsage {
   const read = u.cache_read_input_tokens ?? 0
   return {
     tokensIn: (u.input_tokens ?? 0) + write + read,
-    ...(write ? { cacheWriteTokens: write } : {}),
+    ...(u.cache_creation_input_tokens != null ? { cacheWriteTokens: write } : {}),
     ...(write1h ? { cacheWrite1hTokens: write1h } : {}),
-    ...(read ? { cacheReadTokens: read } : {}),
+    ...(u.cache_read_input_tokens != null ? { cacheReadTokens: read } : {}),
   }
 }
 
@@ -448,6 +448,7 @@ export function makeStreamMeter(provider: string) {
 export async function meterUsage(agentId: string, provider: string, usage: GatewayUsage): Promise<number> {
   const cost = costUsd(usage.model, usage.tokensIn, usage.tokensOut, usage)
   await db.tokenLog.create({
+    select: { id: true },
     data: {
       agentId,
       model: usage.model,

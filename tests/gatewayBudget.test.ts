@@ -89,6 +89,7 @@ beforeEach(() => {
   // traversal and aggregation; these tests exercise decisions over their rows.
   dbMock.$queryRaw.mockImplementation(async (query: Prisma.Sql | TemplateStringsArray, ...values: unknown[]) => {
     const statement = rawStatement(query, values)
+    if (statement.sql.includes("pg_catalog.pg_attribute")) return [{ ready: false }]
     if (statement.sql.includes("WITH RECURSIVE ancestors AS")) {
       statements.push({ kind: "ancestry", ...statement })
       return ancestors.map((node) => ({
@@ -473,6 +474,21 @@ describe("gateway budget denial receipts", () => {
 })
 
 describe("gateway settlement", () => {
+  it("settles against the pre-migration preview schema without cache columns", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview")
+    try {
+      expect(await resolveGatewayBudget(reservation.id, { ...USAGE, cacheReadTokens: 0 }, true)).toBe(0.018)
+      const { create, update, select } = dbMock.tokenLog.upsert.mock.calls[0][0]
+      expect(select).toEqual({ id: true })
+      for (const data of [create, update]) {
+        expect(data).not.toHaveProperty("cacheReadTokens")
+        expect(data).not.toHaveProperty("cacheWriteTokens")
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("settles one linked log and makes retries return the persisted result without writing again", async () => {
     expect(await resolveGatewayBudget(reservation.id, USAGE, true)).toBe(0.018)
     expect(reservation.status).toBe("settled")
@@ -532,6 +548,21 @@ describe("gateway settlement", () => {
   it("prices cache writes and reads from the frozen input rate", async () => {
     const usage = { ...USAGE, tokensIn: 1000, tokensOut: 0, cacheWriteTokens: 400, cacheWrite1hTokens: 100, cacheReadTokens: 200 }
     expect(await resolveGatewayBudget(reservation.id, usage, true)).toBe(0.002985)
+    const counts = { cacheReadTokens: 200, cacheWriteTokens: 400, tokensIn: 1000 }
+    const { create, update } = dbMock.tokenLog.upsert.mock.calls[0][0]
+    expect(create).toMatchObject(counts)
+    expect(update).toMatchObject(counts)
+  })
+
+  it("distinguishes reported zero cache reads from missing writes", async () => {
+    await resolveGatewayBudget(reservation.id, { ...USAGE, cacheReadTokens: 0 }, true)
+    expect(dbMock.tokenLog.upsert.mock.calls[0][0].create).toMatchObject({ cacheReadTokens: 0, cacheWriteTokens: null })
+  })
+
+  it("leaves cache counts unknown for other providers", async () => {
+    reservation.provider = "gemini"
+    await resolveGatewayBudget(reservation.id, { ...USAGE, cacheReadTokens: 0, cacheWriteTokens: 0 }, true)
+    expect(dbMock.tokenLog.upsert.mock.calls[0][0].create).toMatchObject({ cacheReadTokens: null, cacheWriteTokens: null })
   })
 
   it.each([
