@@ -37297,7 +37297,7 @@ async function readSettings(io) {
   } catch {
     return `Could not read ${path}.`;
   }
-  if (text === null || !text.trim()) return { path, value: {} };
+  if (text === null || !text.trim()) return { path, value: {}, text: text ?? "" };
   let value;
   try {
     value = JSON.parse(text);
@@ -37305,8 +37305,10 @@ async function readSettings(io) {
     return `${path} is not valid JSON, so it was left alone.`;
   }
   if (!isObject2(value) || value.env !== void 0 && !isObject2(value.env)) return `${path} is not in the expected shape, so it was left alone.`;
-  return { path, value };
+  return { path, value, text };
 }
+var gatewayOn = (value) => value.apiKeyHelper === KEY_HELPER && isObject2(value.env) && value.env.ANTHROPIC_BASE_URL === GATEWAY_URL;
+var probeGateway = (io, key) => io.post(GATEWAY_PROBE, { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": key }, "{}");
 async function keychainKey(io) {
   const item = await io.run("security", KEYCHAIN_READ).catch(() => null);
   const value = item?.code === 0 ? item.stdout.trim() : "";
@@ -37318,6 +37320,12 @@ async function warnOtherSeat(io, key) {
   if (!other || other === key) return;
   io.print(`The Keychain item ${KEYCHAIN_SERVICE} holds a different seat key. If the gateway is on, approvals now use this seat while model requests are still charged to the other one.`);
   io.print("To move the gateway to this seat, run `npx sanction-mcp init --gateway` and enter this key again when asked.");
+}
+async function storeInKeychain(io, key) {
+  const account = /^[A-Za-z0-9._-]{1,64}$/.test(io.env.USER ?? "") ? io.env.USER : "sanction";
+  const added = await io.run("security", ["-i"], `add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${account} -w ${key}
+`);
+  return added.code === 0 && await keychainKey(io) === key;
 }
 var show = (args) => `claude ${args.filter((arg) => arg !== "--json").join(" ")}`;
 var yes = (answer) => /^y(es)?$/i.test(answer.trim());
@@ -37353,6 +37361,7 @@ ${USAGE}`);
     return 1;
   }
   let settingsPath = "";
+  let wasOn = false;
   if (gateway) {
     if (io.platform !== "darwin") {
       io.print("--gateway keeps the seat key in the macOS Keychain and is not available on this system yet.");
@@ -37365,6 +37374,7 @@ ${USAGE}`);
       return 1;
     }
     settingsPath = settings.path;
+    wasOn = gatewayOn(settings.value);
   }
   io.print(`This sets up the Sanction plugin for Claude Code${gateway ? " and turns on the Sanction gateway" : ""}. It will run:`);
   for (const step of STEPS) io.print(`  ${show(step.args)}`);
@@ -37401,7 +37411,7 @@ ${USAGE}`);
   const before = parseJson((await io.run("claude", CONFIGURE_READ)).stdout);
   const alreadySet = Array.isArray(before?.configured) && before.configured.includes(KEY_OPTION);
   let key = io.env.SANCTION_AGENT_KEY?.trim() ?? "";
-  const inKeychain = gateway && !key ? await keychainKey(io) : "";
+  const inKeychain = gateway && !key && wasOn ? await keychainKey(io) : "";
   if (alreadySet && !key) {
     if (gateway && !inKeychain) {
       io.print("A seat key is already stored, but the gateway needs it too and Claude Code does not hand it back.");
@@ -37449,6 +37459,14 @@ ${USAGE}`);
     return 1;
   }
   if (status !== 200) io.print(status === 0 ? "Could not reach Sanction to check the key. Storing it anyway." : `Sanction could not check the key just now (HTTP ${status}). Storing it anyway.`);
+  if (gateway) {
+    const current = await keychainKey(io);
+    const problem = current && current !== key ? gatewayProblem(await probeGateway(io, key)) : null;
+    if (problem) {
+      io.print(`The seat key was not changed. The Keychain item ${KEYCHAIN_SERVICE} is for another seat, and the gateway cannot serve this one: ${problem}`);
+      return 1;
+    }
+  }
   const saved = await io.run("claude", CONFIGURE_WRITE, JSON.stringify({ [KEY_OPTION]: key }));
   const savedKeys = parseJson(saved.stdout)?.saved;
   if (saved.code !== 0 || !Array.isArray(savedKeys) || !savedKeys.includes(KEY_OPTION)) {
@@ -37479,7 +37497,7 @@ async function finishWithGateway(io, key, assumeYes) {
 }
 async function turnOnGateway(io, key, assumeYes) {
   const unchanged = "Claude Code's settings and the Keychain were not changed.";
-  const problem = gatewayProblem(await io.post(GATEWAY_PROBE, { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": key }, "{}"));
+  const problem = gatewayProblem(await probeGateway(io, key));
   const stop = async (reason) => {
     io.print(reason);
     io.print(unchanged);
@@ -37489,31 +37507,45 @@ async function turnOnGateway(io, key, assumeYes) {
   if (problem) return stop(`The gateway was not turned on. ${problem}`);
   const settings = await readSettings(io);
   if (typeof settings === "string") return stop(`The gateway was not turned on. ${settings}`);
-  const { path, value } = settings;
+  const { path, value, text } = settings;
   const env = isObject2(value.env) ? value.env : {};
+  const consent = async (question) => !assumeYes && io.interactive && yes(await io.ask(question));
   const clashes = [
     value.apiKeyHelper !== void 0 && value.apiKeyHelper !== KEY_HELPER ? "apiKeyHelper" : "",
     env.ANTHROPIC_BASE_URL !== void 0 && env.ANTHROPIC_BASE_URL !== GATEWAY_URL ? "env.ANTHROPIC_BASE_URL" : ""
   ].filter(Boolean);
   if (clashes.length > 0) {
-    const replace = !assumeYes && io.interactive && yes(await io.ask(`${path} already sets ${clashes.join(" and ")} to something else. Replace? [y/N] `));
-    if (!replace) return stop(`The gateway was not turned on: ${path} already sets ${clashes.join(" and ")}, and it was left as it is.`);
+    if (!await consent(`${path} already sets ${clashes.join(" and ")} to something else. Replace? [y/N] `)) return stop(`The gateway was not turned on: ${path} already sets ${clashes.join(" and ")}, and it was left as it is.`);
   }
-  const account = /^[A-Za-z0-9._-]{1,64}$/.test(io.env.USER ?? "") ? io.env.USER : "sanction";
-  const added = await io.run("security", ["-i"], `add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${account} -w ${key}
-`);
-  const readBack = await io.run("security", KEYCHAIN_READ);
-  if (added.code !== 0 || readBack.code !== 0 || readBack.stdout.trim() !== key) {
+  const usesItem = value.apiKeyHelper === KEY_HELPER;
+  const previous = await keychainKey(io);
+  if (previous && previous !== key && !usesItem && !await consent(`The Keychain item ${KEYCHAIN_SERVICE} holds another seat's key, and ${path} does not use it yet. Another Claude Code configuration may. Replace it? [y/N] `)) {
+    io.print(`The gateway was not turned on: the Keychain item ${KEYCHAIN_SERVICE} holds another seat's key, which another Claude Code configuration may be using.`);
+    io.print(`If nothing else uses it, remove it with \`security delete-generic-password -s ${KEYCHAIN_SERVICE}\` and run this again.`);
+    io.print(unchanged);
+    return false;
+  }
+  if (!await storeInKeychain(io, key)) {
     io.print("The gateway was not turned on. The macOS Keychain did not store the key.");
     io.print("Claude Code's settings were not changed.");
     return false;
   }
-  try {
-    await io.writeFile(path, JSON.stringify({ ...value, env: { ...env, ANTHROPIC_BASE_URL: GATEWAY_URL }, apiKeyHelper: KEY_HELPER }, null, 2) + "\n");
-  } catch {
-    io.print(`The gateway was not turned on. Could not write ${path}.`);
-    io.print(`The seat key is in the Keychain; remove it with: security delete-generic-password -s ${KEYCHAIN_SERVICE}`);
-    return false;
+  if (!gatewayOn(value)) {
+    let changed = false;
+    try {
+      changed = (await io.readFile(path) ?? "") !== text;
+      if (changed) throw new Error("settings changed");
+      await io.writeFile(path, JSON.stringify({ ...value, env: { ...env, ANTHROPIC_BASE_URL: GATEWAY_URL }, apiKeyHelper: KEY_HELPER }, null, 2) + "\n");
+    } catch {
+      io.print(changed ? `The gateway was not turned on. ${path} changed while this was running, so it was not written. Run this again.` : `The gateway was not turned on. Could not write ${path}.`);
+      if (usesItem) {
+        io.print(`The Keychain item ${KEYCHAIN_SERVICE} holds this seat's key.`);
+        return false;
+      }
+      const undone = previous ? await storeInKeychain(io, previous) : (await io.run("security", ["delete-generic-password", "-s", KEYCHAIN_SERVICE]).catch(() => null))?.code === 0;
+      io.print(undone ? "The Keychain was put back as it was." : `The seat key is in the Keychain; remove it with: security delete-generic-password -s ${KEYCHAIN_SERVICE}`);
+      return false;
+    }
   }
   io.print("The gateway is on. New Claude Code sessions send model requests through Sanction, paid by your wallet's stored Anthropic key at API prices.");
   io.print(`  Settings: ${path} (env.ANTHROPIC_BASE_URL and apiKeyHelper)`);
@@ -37523,7 +37555,7 @@ async function turnOnGateway(io, key, assumeYes) {
     const where = [io.env[name] ? "in this shell" : "", env[name] !== void 0 ? `under env in ${path}` : ""].filter(Boolean).join(" and ");
     if (where) io.print(`${name} is set ${where}. Claude Code sends it instead of the seat key, and the gateway refuses it; remove it.`);
   }
-  io.print("To turn it off, remove those two settings and run:");
+  io.print("To turn it off, remove those two settings and, if no other Claude Code configuration uses the item, run:");
   io.print(`  security delete-generic-password -s ${KEYCHAIN_SERVICE}`);
   return true;
 }

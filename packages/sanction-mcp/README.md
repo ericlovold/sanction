@@ -72,6 +72,10 @@ The plugin and the gateway each hold the seat key. Change the seat with
 `init --gateway` so both move together; plain `init` tells you when the
 Keychain still holds another seat's key.
 
+One Keychain item serves every Claude Code configuration of a macOS user
+(`CLAUDE_CONFIG_DIR`). `init --gateway` asks before replacing another seat's
+key there, and refuses under `--yes`.
+
 ## Hosted connection (no npm install)
 
 Use `https://getsanction.com/mcp` with a secret `x-api-key` header containing

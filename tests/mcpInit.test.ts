@@ -25,6 +25,7 @@ function fake(overrides: Partial<InitIo> & Extras = {}) {
     run: vi.fn(async (command: string, args: string[], input?: string) => {
       state.calls.push({ command, args, input })
       if (command === "security") {
+        if (args[0] === "delete-generic-password") { state.keychain = ""; return { code: 0, stdout: "", stderr: "" } }
         if (args[0] !== "-i") return state.keychain ? { code: 0, stdout: `${state.keychain}\n`, stderr: "" } : { code: 44, stdout: "", stderr: "not found" }
         const added = input?.match(/^add-generic-password -U -s sanction-seat-key -a \S+ -w (\S+)\n$/)
         if (!added) return { code: 2, stdout: "", stderr: "usage" }
@@ -56,7 +57,7 @@ function fake(overrides: Partial<InitIo> & Extras = {}) {
     home: "/Users/dev",
     ...Object.fromEntries(Object.entries(overrides).filter(([name]) => !["stored", "answers", "secrets", "fail", "keychain", "settings", "probe"].includes(name))),
   }
-  const mutating = () => state.calls.filter(call => call.args[0] === "-i" || (call.args[0] === "plugin" && !(call.args[1] === "configure" && !call.args.includes("--values-stdin"))))
+  const mutating = () => state.calls.filter(call => call.args[0] === "-i" || call.args[0] === "delete-generic-password" || (call.args[0] === "plugin" && !(call.args[1] === "configure" && !call.args.includes("--values-stdin"))))
   return { io, state, mutating, text: () => state.printed.join("\n"), settings: () => JSON.parse(state.files[SETTINGS] ?? "null") }
 }
 
@@ -188,6 +189,7 @@ describe("sanction-mcp init", () => {
 
 describe("sanction-mcp init --gateway", () => {
   const ON = { env: { ANTHROPIC_BASE_URL: GATEWAY_URL }, apiKeyHelper: KEY_HELPER }
+  const OTHER = "pxy_" + "b".repeat(64)
 
   it("says what it will change, checks the gateway, then stores the key and sets two settings", async () => {
     const { io, state, text, settings } = fake({ answers: ["y"], secrets: [KEY], env: { USER: "dev" }, settings: JSON.stringify({ model: "opus", env: { FOO: "1" } }) })
@@ -224,6 +226,7 @@ describe("sanction-mcp init --gateway", () => {
     const again = fake({ stored: KEY, keychain: KEY, settings: JSON.stringify(ON) })
     expect(await runInit(["--gateway", "--yes"], again.io)).toBe(0)
     expect(again.settings()).toEqual({ ...ON, ...ENABLED })
+    expect(again.io.writeFile).not.toHaveBeenCalled()
     expect(again.io.ask).not.toHaveBeenCalled()
     expect(again.io.askSecret).not.toHaveBeenCalled()
   })
@@ -303,11 +306,19 @@ describe("sanction-mcp init --gateway", () => {
   })
 
   it("reuses the key from the Keychain, and asks for it when only Claude Code holds it", async () => {
-    const reused = fake({ stored: KEY, keychain: KEY, answers: ["y", "n"] })
+    const reused = fake({ stored: KEY, keychain: KEY, answers: ["y", "n"], settings: JSON.stringify(ON) })
     expect(await runInit(["--gateway"], reused.io)).toBe(0)
     expect(reused.io.askSecret).not.toHaveBeenCalled()
     expect(reused.io.post).toHaveBeenCalledWith(GATEWAY_PROBE, expect.objectContaining({ "x-api-key": KEY }), "{}")
     expect(reused.settings().apiKeyHelper).toBe(KEY_HELPER)
+
+    // A configuration that does not read the item yet never takes its key from there:
+    // the item is shared, and the key may be another configuration's seat.
+    const elsewhere = fake({ stored: KEY, keychain: OTHER, interactive: false })
+    expect(await runInit(["--gateway", "--yes"], elsewhere.io)).toBe(1)
+    expect(elsewhere.text()).toContain("the gateway needs it too")
+    expect(elsewhere.io.post).not.toHaveBeenCalled()
+    expect(elsewhere.io.writeFile).not.toHaveBeenCalled()
 
     const asked = fake({ stored: "pxy_existing", answers: ["y"], secrets: [KEY] })
     expect(await runInit(["--gateway"], asked.io)).toBe(0)
@@ -331,11 +342,64 @@ describe("sanction-mcp init --gateway", () => {
     expect(state.files[SETTINGS]).not.toContain("apiKeyHelper")
   })
 
-  it("says how to undo the Keychain entry when the settings file cannot be written", async () => {
+  it("says so when the settings file cannot be written", async () => {
     const { io, text } = fake({ answers: ["y"], secrets: [KEY], writeFile: vi.fn(async () => { throw new Error("EACCES") }) })
     expect(await runInit(["--gateway"], io)).toBe(1)
     expect(text()).toContain(`Could not write ${SETTINGS}`)
-    expect(text()).toContain("security delete-generic-password -s sanction-seat-key")
+    expect(text()).toContain("The Keychain was put back as it was.")
+  })
+
+  it("puts the Keychain back when the settings cannot be written", async () => {
+    const failing = () => vi.fn(async () => { throw new Error("EACCES") })
+    // Nothing was there before: the item is removed again.
+    const fresh = fake({ answers: ["y"], secrets: [KEY], writeFile: failing() })
+    expect(await runInit(["--gateway"], fresh.io)).toBe(1)
+    expect(fresh.state.keychain).toBe("")
+    // Another seat's key was there, and replacing it was agreed to: it is restored.
+    const shared = fake({ answers: ["y", "y"], secrets: [KEY], keychain: OTHER, writeFile: failing() })
+    expect(await runInit(["--gateway"], shared.io)).toBe(1)
+    expect(shared.state.keychain).toBe(OTHER)
+    expect(shared.text()).toContain("The Keychain was put back as it was.")
+    expect(shared.text()).not.toMatch(/pxy_/)
+  })
+
+  it("does not write over a settings file that changed while it was running", async () => {
+    const other = JSON.stringify({ apiKeyHelper: "vault read key" })
+    const edited = JSON.stringify({ apiKeyHelper: "vault read key", model: "added meanwhile", ...ENABLED })
+    const { io, state, text } = fake({ answers: ["y"], secrets: [KEY], settings: other })
+    // The file is edited while the question about the other helper is on screen.
+    vi.mocked(io.ask).mockImplementationOnce(async () => "y").mockImplementationOnce(async () => { state.files[SETTINGS] = edited; return "y" })
+    expect(await runInit(["--gateway"], io)).toBe(1)
+    expect(text()).toContain("changed while this was running")
+    expect(io.writeFile).not.toHaveBeenCalled()
+    expect(state.files[SETTINGS]).toBe(edited)
+    expect(state.keychain).toBe("")
+  })
+
+  it("asks before replacing a Keychain key that another Claude Code configuration may use", async () => {
+    // A second configuration (CLAUDE_CONFIG_DIR) with its own seat; the first one's key is in the shared item.
+    const second = (extra: object) => fake({ keychain: OTHER, env: { SANCTION_AGENT_KEY: KEY, CLAUDE_CONFIG_DIR: "/tmp/second" }, ...extra })
+    const unattended = second({})
+    expect(await runInit(["--gateway", "--yes"], unattended.io)).toBe(1)
+    expect(unattended.text()).toContain("another Claude Code configuration may be using")
+    expect(unattended.state.keychain).toBe(OTHER)
+    expect(unattended.io.writeFile).not.toHaveBeenCalled()
+
+    const declined = second({ answers: ["y", "n"] })
+    expect(await runInit(["--gateway"], declined.io)).toBe(1)
+    expect(declined.state.keychain).toBe(OTHER)
+
+    const agreed = second({ answers: ["y", "y"] })
+    expect(await runInit(["--gateway"], agreed.io)).toBe(0)
+    expect(vi.mocked(agreed.io.ask).mock.calls[1][0]).toContain("holds another seat's key")
+    expect(agreed.state.keychain).toBe(KEY)
+    expect(JSON.parse(agreed.state.files["/tmp/second/settings.json"])).toEqual(ON)
+
+    // The same configuration changing its own seat is not asked: its settings already read the item.
+    const own = fake({ keychain: OTHER, stored: OTHER, env: { SANCTION_AGENT_KEY: KEY }, settings: JSON.stringify(ON) })
+    expect(await runInit(["--gateway", "--yes"], own.io)).toBe(0)
+    expect(own.state.keychain).toBe(KEY)
+    expect(own.state.stored).toBe(KEY)
   })
 
   it("warns when a key in the environment would override the seat key", async () => {
@@ -354,7 +418,6 @@ describe("sanction-mcp init --gateway", () => {
   })
 
   it("says so when the plugin and the Keychain would be on different seats", async () => {
-    const OTHER = "pxy_" + "b".repeat(64)
     const differs = /holds a different seat key/
     // Plain init stores a new key while an earlier --gateway run left another in the Keychain.
     const moved = fake({ env: { SANCTION_AGENT_KEY: KEY }, keychain: OTHER })
@@ -370,21 +433,28 @@ describe("sanction-mcp init --gateway", () => {
     expect(await runInit(["--yes"], same.io)).toBe(0)
     expect(same.text()).not.toMatch(differs)
 
-    // A gateway run that stores the new key in the plugin and then stops leaves the same split.
-    const stopped = fake({ env: { SANCTION_AGENT_KEY: KEY }, keychain: OTHER, probe: sanction(402) })
+    // A seat change the gateway refuses changes neither store: the new seat is proven before the plugin gets it.
+    const refused = fake({ env: { SANCTION_AGENT_KEY: KEY }, stored: OTHER, keychain: OTHER, probe: sanction(402), settings: JSON.stringify(ON) })
+    expect(await runInit(["--gateway", "--yes"], refused.io)).toBe(1)
+    expect(refused.text()).toContain("The seat key was not changed.")
+    expect(refused.state.stored).toBe(OTHER)
+    expect(refused.state.keychain).toBe(OTHER)
+
+    // A run that gives the plugin the new key and then stops for another reason says the stores now differ.
+    const stopped = fake({ env: { SANCTION_AGENT_KEY: KEY }, keychain: OTHER, settings: JSON.stringify({ apiKeyHelper: "vault read key" }) })
     expect(await runInit(["--gateway", "--yes"], stopped.io)).toBe(1)
     expect(stopped.state.stored).toBe(KEY)
     expect(stopped.state.keychain).toBe(OTHER)
     expect(stopped.text()).toMatch(differs)
 
     // Reusing the Keychain key: the two stores cannot be compared, and it says which one the gateway follows.
-    const reused = fake({ stored: OTHER, keychain: KEY })
+    const reused = fake({ stored: OTHER, keychain: KEY, settings: JSON.stringify(ON) })
     expect(await runInit(["--gateway", "--yes"], reused.io)).toBe(0)
     expect(reused.text()).toContain("cannot check that both are the same seat")
     expect(reused.state.stored).toBe(OTHER)
 
     // Entering the key again sets both.
-    const both = fake({ stored: OTHER, keychain: OTHER, answers: ["y", "y"], secrets: [KEY] })
+    const both = fake({ stored: OTHER, keychain: OTHER, answers: ["y", "y"], secrets: [KEY], settings: JSON.stringify(ON) })
     expect(await runInit(["--gateway"], both.io)).toBe(0)
     expect(vi.mocked(both.io.ask).mock.calls[1][0]).toContain("Enter the key again to set both?")
     expect(both.state.stored).toBe(KEY)
