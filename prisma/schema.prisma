@@ -535,6 +535,7 @@ model GatewayReservation {
   wallet   Wallet    @relation(fields: [walletId], references: [id])
   tokenLog TokenLog?
 
+  @@index([settledAt])
   @@index([agentId, runId])
   @@index([agentId, status])
   @@index([walletId, status])
@@ -1180,9 +1181,9 @@ model UsageAlert {
   connectionId String?
   connection   UsageConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
 
-  rule           String // runaway_rate | headless_burn | daily_cap
+  rule           String // gateway_run_spike | runaway_rate | headless_burn | daily_cap
   provider       String
-  subjectType    String // person | automation | conversation
+  subjectType    String // agent | person | automation | conversation
   subjectKey     String
   windowStart    DateTime
   windowEnd      DateTime

@@ -1,5 +1,6 @@
 import { Prisma } from "./generated/prisma/client"
 import { hasTokenCacheColumns } from "./tokenCacheColumns"
+import { isRunId } from "./runId"
 import { db } from "@/lib/db"
 
 export type GatewayRunModel = {
@@ -28,7 +29,13 @@ export type GatewayRun = {
 
 const pageSize = 30
 
-export async function getGatewayRuns(walletId: string, agentId: string) {
+export async function getGatewayRuns(walletId: string, agentId: string, anchor?: string) {
+  if (anchor !== undefined && !isRunId(anchor)) return { runs: [], hasMore: false }
+  // Keep receipt links stable even after the agent has run another 30 times.
+  const anchorFilter = anchor ? Prisma.sql`
+    JOIN (SELECT "startedAt" AS cutoff FROM grouped WHERE "runId" = ${anchor}::uuid) target
+      ON "startedAt" < cutoff OR ("startedAt" = cutoff AND "runId" >= ${anchor}::uuid)
+  ` : Prisma.empty
   // Page by first activity across both sources before joining usage. A denial
   // can start a run, or be its only record. Keep the whole receipt in one snapshot.
   const cacheTotals = await hasTokenCacheColumns(db) ? Prisma.sql`
@@ -50,10 +57,12 @@ export async function getGatewayRuns(walletId: string, agentId: string) {
         AND status = 'denied' AND category = 'gateway' AND kind = 'tool' AND action = 'invoke'
         AND "detailsJson"->>'code' = 'GATEWAY_BUDGET_EXCEEDED'
         AND "detailsJson"->>'wallet_id' = ${walletId}
-    ), recent AS (
+    ), grouped AS (
       SELECT "runId", min("createdAt") AS "startedAt", count(*) FILTER (WHERE denial)::int AS denied
       FROM events
       GROUP BY "runId"
+    ), recent AS (
+      SELECT grouped.* FROM grouped ${anchorFilter}
       ORDER BY "startedAt" DESC, "runId"
       LIMIT ${pageSize + 1}
     ), per_model AS (

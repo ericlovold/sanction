@@ -37,6 +37,30 @@ Retain the ID to check again after settlement. A denial-only receipt reports
 zero recorded model cost. Calls made without the header cannot be attributed
 retroactively from a daily spend total.
 
+### Unusual run costs
+
+Sanction flags a run when it costs at least twice the agent’s usual amount.
+It looks back through 29 earlier runs and takes the median of the most recent
+seven comparable runs. It needs at least three and a positive median. Each
+run in the comparison must have a settled call, complete accounting and no
+recorded gateway budget denial. Give each recurring job its own agent to
+keep unrelated workloads out of the comparison.
+
+Every 15 minutes, Sanction checks runs whose last settlement was between
+five minutes and one hour ago. A quiet period does not prove the job ended.
+Home shows the three most recent alerts from the past 24 hours. Open the
+linked receipt to check the current total, including any later calls.
+
+Slack installations subscribed to budget alerts before the run started
+receive at most one notification attempt per run. If delivery fails, check
+Home. Alerts leave the agent’s budget and permissions unchanged. Open the
+receipt in the wallet where the run was metered, even if the agent has moved.
+
+For rollback, disable the run-spikes schedule and retain the
+`gateway_run_spike` exclusion in the AI Spend query so these rows cannot
+displace connector alerts. Keep the alert receipt route or let it return
+404. Never redirect an old alert to the latest run.
+
 ## Anthropic (Python SDK)
 
 ```python
