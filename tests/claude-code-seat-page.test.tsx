@@ -24,7 +24,7 @@ vi.mock("@/app/dashboard/approvals/actions", () => ({ sendTestEscalationAction: 
 vi.mock("@vercel/analytics", () => ({ track: vi.fn() }))
 import ClaudeCodeConnectPage from "@/app/dashboard/connect/claude-code/page"
 import { ClaudeCodeSeat } from "@/components/claude-code-seat"
-import { CLAUDE_CODE_CONFIGURE_CHECK, CLAUDE_CODE_GATED, CLAUDE_CODE_GATEWAY_SETTINGS, CLAUDE_CODE_INSTALL, CLAUDE_CODE_KEYCHAIN_STORE } from "@/lib/claudeCodePlugin"
+import { CLAUDE_CODE_CONFIGURE_CHECK, CLAUDE_CODE_GATED, CLAUDE_CODE_GATEWAY_SETTINGS, CLAUDE_CODE_INSTALL, CLAUDE_CODE_KEYCHAIN_STORE, CLAUDE_CODE_UNSET_OVERRIDES } from "@/lib/claudeCodePlugin"
 import { GATEWAY_URL, KEYCHAIN_SERVICE, KEY_HELPER } from "@/lib/mcpInit"
 
 const wallet = (role: WalletRole, isSession = true) => ({ id: "wallet", name: "Personal", role, isSession })
@@ -123,8 +123,10 @@ describe("Claude Code seat steps", () => {
     for (const html of [off, on]) {
       for (const value of [CLAUDE_CODE_KEYCHAIN_STORE, CLAUDE_CODE_GATEWAY_SETTINGS]) expect(html).toContain(`value="${escaped(value)}"`)
       expect(html).toContain("not by your Claude login")
-      // A credential in the environment outranks the helper, so the step says to remove it first.
-      expect(html).toMatch(/<code>ANTHROPIC_API_KEY<\/code> or <code>ANTHROPIC_AUTH_TOKEN<\/code> is set[\s\S]*remove it first[\s\S]*add these two entries/)
+      // A credential in the environment outranks the helper. Taking it out of a profile does not
+      // clear the shell that is already open, so the command to do that comes before the settings.
+      expect(CLAUDE_CODE_UNSET_OVERRIDES).toBe("unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN")
+      expect(html).toMatch(new RegExp(`<code>ANTHROPIC_API_KEY</code> or <code>ANTHROPIC_AUTH_TOKEN</code> is set[\\s\\S]*value="${CLAUDE_CODE_UNSET_OVERRIDES}"[\\s\\S]*add these two entries`))
       // The key appears once, in step 1; the gateway step never repeats it.
       expect(html.split(fixture.key).length - 1).toBe(1)
     }

@@ -37411,20 +37411,23 @@ ${USAGE}`);
   const before = parseJson((await io.run("claude", CONFIGURE_READ)).stdout);
   const alreadySet = Array.isArray(before?.configured) && before.configured.includes(KEY_OPTION);
   let key = io.env.SANCTION_AGENT_KEY?.trim() ?? "";
-  const inKeychain = gateway && !key && wasOn ? await keychainKey(io) : "";
+  const alreadyOn = gateway && !key && wasOn && Boolean(await keychainKey(io));
   if (alreadySet && !key) {
-    if (gateway && !inKeychain) {
+    if (gateway && !alreadyOn) {
       io.print("A seat key is already stored, but the gateway needs it too and Claude Code does not hand it back.");
     } else {
       const question = gateway ? "A seat key is already stored, and the Keychain holds one for the gateway. Enter the key again to set both? [y/N] " : "A seat key is already stored. Replace it? [y/N] ";
       const replace = !assumeYes && io.interactive && yes(await io.ask(question));
       if (!replace) {
         io.print("Kept the stored key.");
+        const plugin = await finish(io);
         if (gateway) {
-          io.print("The gateway uses the seat key in the Keychain. Claude Code does not hand back the plugin's key, so this run cannot check that both are the same seat.");
-          io.print("If you changed the seat after turning the gateway on, run this again and enter that seat's key.");
+          io.print("");
+          io.print(`The gateway settings in ${settingsPath} were already in place. Nothing of the gateway's was changed or checked.`);
+          io.print("Not checked: that the plugin and the gateway use the same seat. Claude Code does not hand back the plugin's key.");
+          io.print("To set both from one key and confirm the gateway, run this again and enter the seat's key.");
         }
-        return done(inKeychain);
+        return plugin;
       }
     }
   }
@@ -37555,6 +37558,8 @@ async function turnOnGateway(io, key, assumeYes) {
     const where = [io.env[name] ? "in this shell" : "", env[name] !== void 0 ? `under env in ${path}` : ""].filter(Boolean).join(" and ");
     if (where) io.print(`${name} is set ${where}. Claude Code sends it instead of the seat key, and the gateway refuses it; remove it.`);
   }
+  const inShell = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"].filter((name) => io.env[name]);
+  if (inShell.length > 0) io.print(`In this shell, before starting Claude Code: unset ${inShell.join(" ")}`);
   io.print("To turn it off, remove those two settings and, if no other Claude Code configuration uses the item, run:");
   io.print(`  security delete-generic-password -s ${KEYCHAIN_SERVICE}`);
   return true;

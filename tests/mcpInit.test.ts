@@ -228,6 +228,11 @@ describe("sanction-mcp init --gateway", () => {
     expect(again.settings()).toEqual({ ...ON, ...ENABLED })
     expect(again.io.writeFile).not.toHaveBeenCalled()
     expect(again.io.ask).not.toHaveBeenCalled()
+    // Without the key it touches nothing of the gateway's and does not call it on.
+    expect(again.io.post).not.toHaveBeenCalled()
+    expect(again.state.calls.some(call => call.args[0] === "-i")).toBe(false)
+    expect(again.text()).not.toContain("The gateway is on.")
+    expect(again.text()).toContain("Not checked: that the plugin and the gateway use the same seat")
     expect(again.io.askSecret).not.toHaveBeenCalled()
   })
 
@@ -305,12 +310,15 @@ describe("sanction-mcp init --gateway", () => {
     expect(accepted.text()).not.toContain("vault read key")
   })
 
-  it("reuses the key from the Keychain, and asks for it when only Claude Code holds it", async () => {
-    const reused = fake({ stored: KEY, keychain: KEY, answers: ["y", "n"], settings: JSON.stringify(ON) })
-    expect(await runInit(["--gateway"], reused.io)).toBe(0)
-    expect(reused.io.askSecret).not.toHaveBeenCalled()
-    expect(reused.io.post).toHaveBeenCalledWith(GATEWAY_PROBE, expect.objectContaining({ "x-api-key": KEY }), "{}")
-    expect(reused.settings().apiKeyHelper).toBe(KEY_HELPER)
+  it("never turns the gateway on from a key it was not given", async () => {
+    // Already on, key declined: the plugin is reported, the gateway is left alone.
+    const kept = fake({ stored: KEY, keychain: KEY, answers: ["y", "n"], settings: JSON.stringify(ON) })
+    expect(await runInit(["--gateway"], kept.io)).toBe(0)
+    expect(vi.mocked(kept.io.ask).mock.calls[1][0]).toContain("Enter the key again to set both?")
+    expect(kept.io.askSecret).not.toHaveBeenCalled()
+    expect(kept.io.post).not.toHaveBeenCalled()
+    expect(kept.text()).not.toContain("The gateway is on.")
+    expect(kept.text()).toContain("git push --dry-run")
 
     // A configuration that does not read the item yet never takes its key from there:
     // the item is shared, and the key may be another configuration's seat.
@@ -406,6 +414,7 @@ describe("sanction-mcp init --gateway", () => {
     const { io, text } = fake({ env: { SANCTION_AGENT_KEY: KEY, ANTHROPIC_API_KEY: "sk-ant-x" } })
     expect(await runInit(["--gateway", "--yes"], io)).toBe(0)
     expect(text()).toContain("ANTHROPIC_API_KEY is set in this shell")
+    expect(text()).toContain("In this shell, before starting Claude Code: unset ANTHROPIC_API_KEY")
     expect(text()).not.toContain("sk-ant-x")
 
     // The settings file can set them too, and Claude Code ranks those the same.
@@ -447,11 +456,13 @@ describe("sanction-mcp init --gateway", () => {
     expect(stopped.state.keychain).toBe(OTHER)
     expect(stopped.text()).toMatch(differs)
 
-    // Reusing the Keychain key: the two stores cannot be compared, and it says which one the gateway follows.
+    // No key given while the stores differ: it cannot tell, so it does not say the gateway is on.
     const reused = fake({ stored: OTHER, keychain: KEY, settings: JSON.stringify(ON) })
     expect(await runInit(["--gateway", "--yes"], reused.io)).toBe(0)
-    expect(reused.text()).toContain("cannot check that both are the same seat")
+    expect(reused.text()).toContain("Not checked: that the plugin and the gateway use the same seat")
+    expect(reused.text()).not.toContain("The gateway is on.")
     expect(reused.state.stored).toBe(OTHER)
+    expect(reused.state.keychain).toBe(KEY)
 
     // Entering the key again sets both.
     const both = fake({ stored: OTHER, keychain: OTHER, answers: ["y", "y"], secrets: [KEY], settings: JSON.stringify(ON) })
