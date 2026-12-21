@@ -2,10 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createElement } from "react"
 import { UsageReportNav } from "@/components/usage-report-nav"
+import { DashboardSidebar } from "@/components/dashboard-sidebar"
 import type { WalletRole } from "@/lib/roles"
 import { safeNext } from "@/lib/returnPath"
 import ConnectPage from "@/app/dashboard/connect/page"
 import UsagePage from "@/app/dashboard/usage/page"
+
+vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => null }))
 
 const mocks = vi.hoisted(() => ({
   path: vi.fn(),
@@ -44,12 +47,51 @@ describe("usage report navigation", () => {
     mocks.path.mockReturnValue(path)
     const html = renderToStaticMarkup(createElement(UsageReportNav))
     expect(html.match(/aria-current=/g)).toHaveLength(1)
-    expect(html).toMatch(new RegExp(`<a[^>]*aria-current="${current}"[^>]*>${label}</a>`))
+    expect(html).toMatch(new RegExp(`<a[^>]*aria-current="${current}"[^>]*>${label}`))
+  })
+
+  it("labels Tool billing as Preview and leaves the other reports unlabeled", () => {
+    mocks.path.mockReturnValue("/dashboard/ai-spend")
+    const html = renderToStaticMarkup(createElement(UsageReportNav))
+    const tool = html.match(/<a[^>]*href="\/dashboard\/ai-spend"[^>]*>[\s\S]*?<\/a>/)?.[0]
+    const sessions = html.match(/<a[^>]*href="\/dashboard\/usage"[^>]*>[\s\S]*?<\/a>/)?.[0]
+    const spend = html.match(/<a[^>]*href="\/dashboard\/spend"[^>]*>[\s\S]*?<\/a>/)?.[0]
+    expect(tool).toContain("Preview")
+    expect(sessions).not.toContain("Preview")
+    expect(spend).not.toContain("Preview")
   })
 
   it("keeps report navigation off the Home page", () => {
     mocks.path.mockReturnValue("/dashboard")
     expect(renderToStaticMarkup(createElement(UsageReportNav))).toBe("")
+  })
+
+  it("labels Tool billing as Preview in the dashboard sidebar", () => {
+    mocks.path.mockReturnValue("/dashboard")
+    const html = renderToStaticMarkup(createElement(DashboardSidebar, {
+      view: { name: "Test", isSession: true },
+      pendingCount: 0,
+      account: null,
+    }))
+    const tool = html.match(/<a[^>]*href="\/dashboard\/ai-spend"[^>]*>[\s\S]*?<\/a>/)?.[0]
+    const usage = html.match(/<a[^>]*href="\/dashboard\/usage"[^>]*>[\s\S]*?<\/a>/)?.[0]
+    expect(tool).toContain("Tool billing")
+    expect(tool).toContain("Preview")
+    expect(usage).toContain("Usage")
+    expect(usage).not.toContain("Preview")
+  })
+
+  it("keeps Usage inactive on Cursor billing export pages", () => {
+    mocks.path.mockReturnValue("/dashboard/usage/cursor")
+    const html = renderToStaticMarkup(createElement(DashboardSidebar, {
+      view: { name: "Test", isSession: true },
+      pendingCount: 0,
+      account: null,
+    }))
+    const tool = html.match(/<a[^>]*href="\/dashboard\/ai-spend"[^>]*>[\s\S]*?<\/a>/)?.[0]
+    const usage = html.match(/<a[^>]*href="\/dashboard\/usage"[^>]*>[\s\S]*?<\/a>/)?.[0]
+    expect(tool).toContain('aria-current="page"')
+    expect(usage).not.toContain("aria-current")
   })
 })
 
