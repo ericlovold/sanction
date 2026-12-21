@@ -258,7 +258,14 @@ export async function sendRunSpikeSlack(walletId: string, alert: {
     text: `${summary} ${url}`,
     blocks: [
       { type: "section", text: { type: "plain_text", text: `${summary}\nAgent: ${name}\nStarted: ${alert.startedAt.toISOString()}` } },
-      { type: "section", text: { type: "mrkdwn", verbatim: true, text: `<${url}|Inspect run>` } },
+      { type: "section", text: { type: "mrkdwn", verbatim: true, text: `<${url}|Inspect run> · A Sanction admin must confirm changes in the dashboard.` } },
+      {
+        type: "actions",
+        elements: [
+          { type: "button", text: { type: "plain_text", text: "Pause agent" }, action_id: "run_spike_pause", url: `${url}?action=pause` },
+          { type: "button", text: { type: "plain_text", text: "Adjust budget" }, action_id: "run_spike_budget", url: `${url}?action=budget` },
+        ],
+      },
     ],
   })
   const deliveries = await Promise.allSettled(installs.map(row => sendSlackInstall(walletId, row, payload, event)))

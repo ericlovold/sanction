@@ -16,7 +16,7 @@ vi.mock("@/lib/rls", () => ({
     return fn({ usageAlert: { findFirst: findAlert } })
   },
 }))
-vi.mock("@/components/run-controls", () => ({ RunControls: () => <div>Manage agent</div> }))
+vi.mock("@/components/run-controls", () => ({ RunControls: ({ intent }: { intent?: string }) => <div>Manage agent {intent}</div> }))
 vi.mock("@/lib/gatewayRuns", () => ({ getGatewayRuns: getRuns }))
 
 beforeEach(() => {
@@ -67,13 +67,13 @@ it("never silently substitutes the latest run for stale or ambiguous links", asy
   }
 })
 
-async function renderAlert() {
-  return renderToStaticMarkup(await AlertReceipt({ params: Promise.resolve({ alertId: "alert" }) }))
+async function renderAlert(action?: string | string[]) {
+  return renderToStaticMarkup(await AlertReceipt({ params: Promise.resolve({ alertId: "alert" }), searchParams: Promise.resolve({ action }) }))
 }
 
 it("keeps the receipt in the alert wallet after the agent moves", async () => {
   findAgent.mockResolvedValueOnce(null)
-  const html = await renderAlert()
+  const html = await renderAlert("pause")
   expect(findAlert).toHaveBeenCalledWith(expect.objectContaining({
     where: { id: "alert", walletId: "w", rule: "gateway_run_spike" },
   }))
@@ -86,9 +86,10 @@ it("keeps the receipt in the alert wallet after the agent moves", async () => {
   expect(html).not.toContain("Manage agent")
 })
 
-it("shows the alert receipt without controls for a viewer", async () => {
+it.each(["pause", "budget"])("shows the %s alert receipt without controls for a viewer", async intent => {
   session.mockResolvedValueOnce({ id: "w", name: "Team", isSession: true, role: "viewer" })
-  const html = await renderAlert()
+  const html = await renderAlert(intent)
+  expect(html).toContain("Only a wallet owner or admin can change this agent.")
   expect(html).toContain("Run ID " + runId)
   expect(html).toContain("View agent")
   expect(html).not.toContain("Manage agent")
@@ -105,7 +106,9 @@ it("rejects unknown or malformed alerts before reading agent history", async () 
 
 it("never reads alerts for a demo session", async () => {
   session.mockResolvedValueOnce({ id: "w", isSession: false })
-  await expect(renderAlert()).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404")
+  await expect(renderAlert("pause")).rejects.toMatchObject({
+    digest: expect.stringContaining("/login?next=%2Fdashboard%2Fspend%2Falerts%2Falert%3Faction%3Dpause"),
+  })
   expect(findAlert).not.toHaveBeenCalled()
 })
 
@@ -115,5 +118,19 @@ it("keeps latest and selected receipts read-only for viewers", async () => {
     const html = await render(requested)
     expect(html).toContain("Run ID " + (requested ?? "run-0"))
     expect(html).not.toContain("Manage agent")
+  }
+})
+
+it.each(["budget", "pause"])("prioritizes only the requested %s control for an admin", async intent => {
+  const html = await renderAlert(intent)
+  expect(html).toContain("Manage agent " + intent)
+  expect(html.indexOf("Manage agent")).toBeLessThan(html.indexOf("Selected run"))
+  expect(html.match(/Manage agent/g)).toHaveLength(1)
+})
+
+it("does not select a form for ambiguous or unknown Slack links", async () => {
+  for (const action of [["pause", "budget"], "resume"]) {
+    const html = await renderAlert(action)
+    expect(html.indexOf("Manage agent")).toBeGreaterThan(html.indexOf("Selected run"))
   }
 })

@@ -17,9 +17,10 @@ beforeEach(() => {
   updateMany.mockResolvedValue({ count: 1 })
 })
 
-function save(amount?: string, expected: string | null = "inherit") {
+function save(amount?: string, expected: string | null = "inherit", wallet: string | null = "wallet") {
   const form = new FormData()
   form.set("agent_id", "seat")
+  if (wallet !== null) form.set("wallet_id", wallet)
   if (expected !== null) form.set("original_model_limit_cents", expected)
   form.set("holder", "ignored")
   if (amount !== undefined) form.set("daily_token_budget_usd", amount)
@@ -61,5 +62,10 @@ it("reports a conflict when another editor changes the saved limit before a seco
 
 it.each([null, "", "-1", "1.5", "2147483648", "none"])("rejects invalid original cents %s", async raw => {
   await save("10", raw)
+  expect(updateMany).not.toHaveBeenCalled()
+})
+
+it.each(["previous-wallet", null])("rejects stale or missing receipt wallet %s before saving", async wallet => {
+  expect((await save("1", "inherit", wallet)).message).toMatch(/wallet/i)
   expect(updateMany).not.toHaveBeenCalled()
 })

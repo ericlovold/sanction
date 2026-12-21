@@ -14,6 +14,8 @@ export async function saveModelLimit(previous: SaveState, form: FormData): Promi
   const id = form.get("agent_id")
   if (!wallet || typeof id !== "string" || !id) return fail("Not authorized.")
 
+  if (form.get("wallet_id") !== wallet.id) return fail("Wallet changed. Reload the receipt before editing.")
+
   const expected = originalModelLimit(form)
   if (expected === undefined) return fail(limitConflict)
   const amount = form.get("daily_token_budget_usd")

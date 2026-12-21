@@ -61,13 +61,14 @@ function Receipt({ run, comparison, previous }: { run: GatewayRun; comparison?: 
 }
 
 export async function renderRunReceipts({
-  walletId, walletName, agentId, agentName, agent, requested, view,
+  walletId, walletName, agentId, agentName, agent, requested, view, intent,
 }: {
   walletId: string
   walletName: string
   agentId: string
   agentName: string
-  agent: { isActive: boolean; dailyTokenBudgetUsd: number | null } | null
+  agent: { name: string; isActive: boolean; dailyTokenBudgetUsd: number | null } | null
+  intent?: "pause" | "budget"
   requested?: string | string[]
   view: { id: string; role: WalletRole }
 }) {
@@ -78,6 +79,14 @@ export async function renderRunReceipts({
   const previous = history.find(comparable)
   const baseline = selected && runBaseline(selected, history)
   const manage = view.id === walletId && hasRole(view.role, "admin")
+  const controls = agent && manage ? (
+    <RunControls key={`${walletId}:${agentId}:${intent ?? ""}`} walletId={walletId} agentId={agentId} agentName={agent.name}
+      dailyTokenBudgetUsd={agent.dailyTokenBudgetUsd} isActive={agent.isActive} intent={intent} />
+  ) : intent ? (
+    <p role="status" className="g-panel sp-review">
+      {agent ? "Only a wallet owner or admin can change this agent." : "This agent is no longer in this wallet. Its receipt is read-only."}
+    </p>
+  ) : null
   return (
     <div className="home sp-page">
       <Link className="home-link" href="/dashboard/spend">← Spend &amp; budgets</Link>
@@ -97,6 +106,7 @@ export async function renderRunReceipts({
       )}
       {selected ? (
         <>
+          {intent && controls}
           <section className="home-section">
             <h2 className="home-h2 mb-3">{requested === undefined ? "Latest run" : "Selected run"}</h2>
             {baseline && (
@@ -111,7 +121,7 @@ export async function renderRunReceipts({
               More calls can arrive even after all existing calls settle. Job completion is tracked by the launcher.
             </p>
           </section>
-          {agent && manage && <RunControls key={agentId} agentId={agentId} dailyTokenBudgetUsd={agent.dailyTokenBudgetUsd} isActive={agent.isActive} />}
+          {!intent && controls}
           {history.length > 0 && (
             <section className="home-section">
               <h2 className="home-h2 mb-3">Earlier runs {hasMore && requested === undefined && <span>Showing the latest {runs.length} runs in total</span>}</h2>
