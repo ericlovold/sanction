@@ -48,13 +48,40 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("gateway spike scanner", () =>
     await Promise.all([scanRunSpikes(now), scanRunSpikes(now)])
     expect(sendRunSpikeSlack).toHaveBeenCalledTimes(1)
     const alerts = await recentRunSpikes(walletId, now)
-    expect(alerts).toEqual([{ agentId, agentName: "Brief", costUsd: 2.5, count: 3, median: 1.25, runId, startedAt: ago(30) }])
+    expect(alerts).toEqual([{ alertId: expect.any(String), agentId, agentName: "Brief", costUsd: 2.5, count: 3, median: 1.25, runId, startedAt: ago(30) }])
     expect(await recentRunSpikes(randomUUID(), now)).toEqual([])
     expect(await recentRunSpikes(walletId, ago(-1440))).toEqual([])
     for (let i = 0; i < 30; i++) await run(-i, 1)
     const receipt = await getGatewayRuns(walletId, agentId, runId)
     expect(receipt.runs.map(r => r.costUsd)).toEqual([2.5, 1.25, 1.25, 1.25])
     expect((await getGatewayRuns(walletId, agentId, randomUUID())).runs).toEqual([])
+  })
+
+  it("persists both alerts before delivery and retains the original wallet after a move", async () => {
+    await seed()
+    const destination = randomUUID()
+    await db.wallet.create({ data: { id: destination, name: "Destination", ownerEmail: destination + "@example.test" } })
+    try {
+      await run(30, 3)
+      await run(20, 5)
+      await db.agent.update({ where: { id: agentId }, data: { walletId: destination, name: "Private new name" } })
+      let recordedBeforeFirstSend = 0
+      vi.mocked(sendRunSpikeSlack).mockImplementationOnce(async () => {
+        recordedBeforeFirstSend = (await recentRunSpikes(walletId, now)).length
+        return true
+      })
+      await scanRunSpikes(now)
+      expect(recordedBeforeFirstSend).toBe(2)
+      expect(await recentRunSpikes(destination, now)).toEqual([])
+      const alerts = await recentRunSpikes(walletId, now)
+      for (const alert of alerts) {
+        expect(alert.agentName).toBe("Former agent")
+        expect(sendRunSpikeSlack).toHaveBeenCalledWith(walletId, expect.objectContaining({ alertId: alert.alertId }))
+      }
+    } finally {
+      await db.agent.update({ where: { id: agentId }, data: { walletId } })
+      await db.wallet.delete({ where: { id: destination } })
+    }
   })
 
   it("waits for quiet and skips incomplete or below-threshold runs", async () => {

@@ -180,7 +180,7 @@ export default async function Dashboard() {
           </div>
           <ul className="wait g-glass">
             {spikes.map(spike => (
-              <li key={spike.agentId + ":" + spike.runId} className="wait-item">
+              <li key={spike.alertId} className="wait-item">
                 <div className="min-w-0">
                   <p className="wait-what">
                     <span className="break-all">{spike.agentName} · {runCost(spike.costUsd)}</span>
@@ -189,7 +189,7 @@ export default async function Dashboard() {
                     {runCost(spike.median)} median across {spike.count} comparable runs · Started {ago(spike.startedAt, now).toLowerCase()}
                   </p>
                 </div>
-                <Link className="g-btn g-btn-quiet g-btn-sm" href={`/dashboard/spend/runs/${encodeURIComponent(spike.agentId)}?run=${encodeURIComponent(spike.runId)}`}>
+                <Link className="g-btn g-btn-quiet g-btn-sm" href={`/dashboard/spend/alerts/${encodeURIComponent(spike.alertId)}`}>
                   View receipt
                 </Link>
               </li>

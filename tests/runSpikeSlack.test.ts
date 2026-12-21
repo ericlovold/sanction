@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { findMany, updateMany, decrypt, post } = vi.hoisted(() => ({
-  findMany: vi.fn(), updateMany: vi.fn(), decrypt: vi.fn(), post: vi.fn(),
+const { findMany, findFirst, updateMany, decrypt, post } = vi.hoisted(() => ({
+  findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), decrypt: vi.fn(), post: vi.fn(),
 }))
 vi.mock("@/lib/db", () => ({ db: {} }))
 vi.mock("@/lib/credentialCrypto", () => ({ decryptCredentialEnvelope: decrypt }))
 vi.mock("@/lib/rls", () => ({
-  withTenant: vi.fn((_walletId: string, fn: (tx: unknown) => unknown) => fn({ slackInstall: { findMany, updateMany } })),
+  withTenant: vi.fn((_walletId: string, fn: (tx: unknown) => unknown) => fn({ slackInstall: { findMany, findFirst, updateMany } })),
 }))
 
 import { withTenant } from "@/lib/rls"
@@ -17,7 +17,7 @@ const install = {
   keyId: "k1", botTokenEnc: "enc", events: ["budget.threshold"],
 }
 const alert = {
-  agentId: "a/b", agentName: "Agent <!channel>\n& <@U1>", runId: "r&x=1|>",
+  alertId: "alert/a|>", agentName: "Agent <!channel>\n& <@U1>", runId: "r&x=1|>",
   costUsd: 0.0123, median: 0.005, count: 4, startedAt: new Date("2026-09-01T00:00:00Z"),
 }
 
@@ -26,6 +26,7 @@ describe("sendRunSpikeSlack", () => {
     vi.resetAllMocks()
     vi.stubGlobal("fetch", post)
     findMany.mockResolvedValue([install])
+    findFirst.mockResolvedValue({ id: install.id })
     decrypt.mockResolvedValue("bot-token")
     updateMany.mockResolvedValue({ count: 1 })
   })
@@ -47,6 +48,36 @@ describe("sendRunSpikeSlack", () => {
     expect(post).not.toHaveBeenCalled()
   })
 
+  it("skips delivery if the exact active subscription changed during decryption", async () => {
+    findFirst.mockResolvedValue(null)
+    expect(await sendRunSpikeSlack("w", alert)).toBe(false)
+    expect(decrypt).toHaveBeenCalledBefore(findFirst)
+    expect(withTenant).toHaveBeenLastCalledWith("w", expect.any(Function))
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { ...install, walletId: "w", revokedAt: null, events: { hasSome: ["budget.threshold", "*"] } },
+      select: { id: true },
+    })
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("logs lookup failures without exception details and fails closed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      findMany.mockRejectedValueOnce(new Error("secret"))
+      expect(await sendRunSpikeSlack("w", alert)).toBe(false)
+      findFirst.mockRejectedValueOnce(new Error("secret"))
+      expect(await sendRunSpikeSlack("w", alert)).toBe(false)
+      expect(warn.mock.calls).toEqual([
+        ["[slack] Active install lookup failed"],
+        ["[slack] Pre-send install lookup failed"],
+      ])
+      expect(post).not.toHaveBeenCalled()
+      expect(updateMany).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it("sends a read-only receipt link and confines escaped agent text to plain text", async () => {
     post.mockResolvedValue(Response.json({ ok: true }))
     expect(await sendRunSpikeSlack("w", alert)).toBe(true)
@@ -57,12 +88,14 @@ describe("sendRunSpikeSlack", () => {
     const payload = JSON.parse(request.body)
     expect(payload).toMatchObject({ channel: "C1", unfurl_links: false, unfurl_media: false })
     expect(payload.text).not.toContain("@U1")
+    expect(payload.text).toContain("/dashboard/spend/alerts/alert%2Fa%7C%3E")
+    expect(request.body).not.toContain(alert.runId)
     expect(payload.blocks).toHaveLength(2)
     expect(payload.blocks[0].text.type).toBe("plain_text")
     expect(payload.blocks[0].text.text).toContain("Agent &lt;!channel&gt; &amp; &lt;@U1&gt;")
     expect(payload.blocks[0].text.text).toContain("$0.0123 vs. a median of $0.005")
     expect(payload.blocks[0].text.text).toContain(alert.startedAt.toISOString())
-    expect(payload.blocks[1].text.text).toBe("<https://getsanction.com/dashboard/spend/runs/a%2Fb?run=r%26x%3D1%7C%3E|Inspect run>")
+    expect(payload.blocks[1].text.text).toBe("<https://getsanction.com/dashboard/spend/alerts/alert%2Fa%7C%3E|Inspect run>")
     expect(request.body).not.toContain("actions")
   })
 
@@ -83,8 +116,6 @@ describe("sendRunSpikeSlack", () => {
   })
 
   it("does not count transient failures or revoke the install", async () => {
-    findMany.mockRejectedValueOnce(new Error("query failed"))
-    expect(await sendRunSpikeSlack("w", alert)).toBe(false)
     post.mockRejectedValueOnce(new Error("offline"))
     expect(await sendRunSpikeSlack("w", alert)).toBe(false)
     expect(updateMany).not.toHaveBeenCalled()

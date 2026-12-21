@@ -1,22 +1,37 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { expect, it, vi } from "vitest"
+import { beforeEach, expect, it, vi } from "vitest"
+import AlertReceipt from "@/app/dashboard/spend/alerts/[alertId]/page"
 import RunReceipts from "@/app/dashboard/spend/runs/[agentId]/page"
 
-vi.mock("@/lib/session", () => ({ getViewWallet: async () => ({ id: "w", isSession: true, role: "admin" }) }))
+const { session, findAlert, findAgent, getRuns, runId } = vi.hoisted(() => ({
+  session: vi.fn(), findAlert: vi.fn(), findAgent: vi.fn(), getRuns: vi.fn(),
+  runId: "12345678-1234-4123-8123-123456789abc",
+}))
+vi.mock("@/lib/session", () => ({ getViewWallet: session }))
 vi.mock("@/lib/walletSubtree", () => ({ subtreeWalletIds: async () => ({ ids: ["w"] }) }))
-vi.mock("@/lib/db", () => ({ db: {
-  agent: { findFirst: async () => ({ name: "Indexer", walletId: "w", wallet: { name: "Team" } }) },
-} }))
+vi.mock("@/lib/db", () => ({ db: { agent: { findFirst: findAgent } } }))
+vi.mock("@/lib/rls", () => ({
+  withTenant: (id: string, fn: (tx: unknown) => unknown) => {
+    expect(id).toBe("w")
+    return fn({ usageAlert: { findFirst: findAlert } })
+  },
+}))
 vi.mock("@/components/run-controls", () => ({ RunControls: () => <div>Manage agent</div> }))
-vi.mock("@/lib/gatewayRuns", () => ({
-  getGatewayRuns: async () => ({
+vi.mock("@/lib/gatewayRuns", () => ({ getGatewayRuns: getRuns }))
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  session.mockResolvedValue({ id: "w", name: "Team", isSession: true, role: "admin" })
+  findAgent.mockResolvedValue({ name: "Indexer", walletId: "w", wallet: { name: "Team" } })
+  findAlert.mockResolvedValue({ subjectKey: "a", evidence: { runId, agentName: "Original", count: 3 } })
+  getRuns.mockImplementation(async (_wallet, _agent, requested) => ({
     hasMore: true,
     runs: [100, 10, 3, 2, 1].map((costUsd, i) => ({
-      runId: "run-" + i, startedAt: new Date(Date.UTC(2026, 1, 10 - i)), costUsd, models: [],
+      runId: requested === runId && i === 1 ? runId : "run-" + i, startedAt: new Date(Date.UTC(2026, 1, 10 - i)), costUsd, models: [],
       settled: 1, denied: 0, pending: 0, uncertain: 0, released: 0, complete: true,
     })),
-  }),
-}))
+  }))
+})
 
 async function render(run?: string | string[]) {
   return renderToStaticMarkup(await RunReceipts({
@@ -49,5 +64,56 @@ it("never silently substitutes the latest run for stale or ambiguous links", asy
     expect(html).toContain("Run unavailable")
     expect(html).toContain("This run wasn’t found for this agent")
     expect(html).not.toContain("Run ID")
+  }
+})
+
+async function renderAlert() {
+  return renderToStaticMarkup(await AlertReceipt({ params: Promise.resolve({ alertId: "alert" }) }))
+}
+
+it("keeps the receipt in the alert wallet after the agent moves", async () => {
+  findAgent.mockResolvedValueOnce(null)
+  const html = await renderAlert()
+  expect(findAlert).toHaveBeenCalledWith(expect.objectContaining({
+    where: { id: "alert", walletId: "w", rule: "gateway_run_spike" },
+  }))
+  expect(findAgent).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "a", walletId: "w" } }))
+  expect(getRuns).toHaveBeenCalledWith("w", "a", runId)
+  expect(html).toContain("Original · Team")
+  expect(html).toContain("Run ID " + runId)
+  expect(html).not.toContain("View agent")
+  expect(html).not.toContain("View recent runs")
+  expect(html).not.toContain("Manage agent")
+})
+
+it("shows the alert receipt without controls for a viewer", async () => {
+  session.mockResolvedValueOnce({ id: "w", name: "Team", isSession: true, role: "viewer" })
+  const html = await renderAlert()
+  expect(html).toContain("Run ID " + runId)
+  expect(html).toContain("View agent")
+  expect(html).not.toContain("Manage agent")
+})
+
+it("rejects unknown or malformed alerts before reading agent history", async () => {
+  for (const alert of [null, { subjectKey: "a", evidence: { runId: "invalid", agentName: "X", count: 3 } }]) {
+    findAlert.mockResolvedValueOnce(alert)
+    await expect(renderAlert()).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404")
+  }
+  expect(findAgent).not.toHaveBeenCalled()
+  expect(getRuns).not.toHaveBeenCalled()
+})
+
+it("never reads alerts for a demo session", async () => {
+  session.mockResolvedValueOnce({ id: "w", isSession: false })
+  await expect(renderAlert()).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK;404")
+  expect(findAlert).not.toHaveBeenCalled()
+})
+
+it("keeps latest and selected receipts read-only for viewers", async () => {
+  session.mockResolvedValue({ id: "w", name: "Team", isSession: true, role: "viewer" })
+  for (const requested of [undefined, "run-1"]) {
+    const html = await render(requested)
+    expect(html).toContain("Run ID " + (requested ?? "run-0"))
+    expect(html).not.toContain("Manage agent")
   }
 })

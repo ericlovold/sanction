@@ -55,13 +55,13 @@ describe("dashboard reads do not repair or overwrite policy", () => {
   it("links a signed-in viewer to the specific unusual run", async () => {
     viewMock.mockResolvedValue({ id: "wallet", isSession: true, role: "viewer" })
     vi.mocked(recentRunSpikes).mockResolvedValueOnce([{
-      agentId: "a", agentName: "Indexer", runId: "r", costUsd: 12, median: 4, count: 5, startedAt: new Date(),
+      alertId: "sample", agentId: "a", agentName: "Indexer", runId: "r", costUsd: 12, median: 4, count: 5, startedAt: new Date(),
     }])
     const html = renderToStaticMarkup(await Dashboard())
     expect(recentRunSpikes).toHaveBeenCalledWith("wallet", expect.any(Date))
     expect(html).toContain("Indexer · $12.00")
     expect(html).toContain("$4.00 median across 5 comparable runs")
-    expect(html).toContain('href="/dashboard/spend/runs/a?run=r"')
+    expect(html).toContain('href="/dashboard/spend/alerts/sample"')
   })
 
   it("links a signed-in member to the matching imported Cursor day", async () => {

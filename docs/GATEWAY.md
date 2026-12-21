@@ -53,7 +53,13 @@ linked receipt to check the current total, including any later calls.
 
 Slack installations subscribed to budget alerts before the run started
 receive at most one notification attempt per run. If delivery fails, check
-Home. Alerts leave the agent’s budget and permissions unchanged.
+Home. Alerts leave the agent’s budget and permissions unchanged. Open the
+receipt in the wallet where the run was metered, even if the agent has moved.
+
+For rollback, disable the run-spikes schedule and retain the
+`gateway_run_spike` exclusion in the AI Spend query so these rows cannot
+displace connector alerts. Keep the alert receipt route or let it return
+404. Never redirect an old alert to the latest run.
 
 ## Anthropic (Python SDK)
 
