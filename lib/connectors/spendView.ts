@@ -70,7 +70,7 @@ export async function aiSpendView(walletId: string, now = new Date()) {
       where: { walletId, bucketStart: { gte: monthStart } },
       _sum: { costNanos: true, inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheWriteTokens: true, requests: true },
     }),
-    alerts: await tx.usageAlert.findMany({ where: { walletId }, orderBy: { createdAt: "desc" }, take: 20 }),
+    alerts: await tx.usageAlert.findMany({ where: { walletId, rule: { not: "gateway_run_spike" } }, orderBy: { createdAt: "desc" }, take: 20 }),
     runs: await tx.usageSyncRun.findMany({ where: { walletId }, orderBy: { startedAt: "desc" }, take: 10 }),
   }))
 

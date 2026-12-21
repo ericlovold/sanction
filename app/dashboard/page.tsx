@@ -7,6 +7,8 @@ import { getViewWallet } from "@/lib/session"
 import { hasRole } from "@/lib/roles"
 import { getRoster, getWaiting, type RosterGroup } from "@/lib/roster"
 import { HomeOverview } from "@/components/home-overview"
+import { recentRunSpikes } from "@/lib/runSpikes"
+import { runCost } from "@/lib/runReceiptView"
 import { recentHighCursorDay } from "@/lib/homeCursorIncident"
 import { homeOverview } from "@/lib/homeOverview"
 import { SetupContinuation } from "@/components/setup-continuation"
@@ -57,9 +59,10 @@ export default async function Dashboard() {
     where: { ownerWalletId: view.id, completedAt: { not: null }, executionCount: 1, initialStopped: true, changedStopped: true, reuseStopped: true },
     select: { id: true },
   })
-  const [roster, waiting, overview, cursorDay] = await Promise.all([
+  const [roster, waiting, overview, cursorDay, spikes] = await Promise.all([
     getRoster(view.id, now), getWaiting(view.id, 3, now), homeOverview(view.id, now),
     view.isSession ? recentHighCursorDay(view.id, now) : null,
+    view.isSession ? recentRunSpikes(view.id, now) : [],
   ])
   const isDemo = !view.isSession && process.env.SANCTION_WALLET_ID === view.id
   const canAdd = hasRole(view.role, "admin")
@@ -169,6 +172,31 @@ export default async function Dashboard() {
           </ul>
         )}
       </section>
+
+      {spikes.length > 0 && (
+        <section className="home-section" aria-labelledby="home-run-spikes">
+          <div className="home-section-head">
+            <h2 id="home-run-spikes" className="home-h2">Unusual gateway spend</h2>
+          </div>
+          <ul className="wait g-glass">
+            {spikes.map(spike => (
+              <li key={spike.agentId + ":" + spike.runId} className="wait-item">
+                <div className="min-w-0">
+                  <p className="wait-what">
+                    <span className="break-all">{spike.agentName} · {runCost(spike.costUsd)}</span>
+                  </p>
+                  <p className="mt-1 text-sm text-[var(--d-ink-3)]">
+                    {runCost(spike.median)} median across {spike.count} comparable runs · Started {ago(spike.startedAt, now).toLowerCase()}
+                  </p>
+                </div>
+                <Link className="g-btn g-btn-quiet g-btn-sm" href={`/dashboard/spend/runs/${encodeURIComponent(spike.agentId)}?run=${encodeURIComponent(spike.runId)}`}>
+                  View receipt
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {cursorDay && (
         <section className="home-section" aria-labelledby="home-cursor-volume">

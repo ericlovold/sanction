@@ -16,7 +16,7 @@ function ModelCosts({ run, previous }: { run: GatewayRun; previous?: GatewayRun 
   const count = (n: number | null) => n === null ? "unavailable" : n.toLocaleString("en-US")
   return (
     <details className="basis-full text-sm" open={!!previous}>
-      <summary className="cursor-pointer font-semibold">Model usage{compare && " · previous → latest"}</summary>
+      <summary className="cursor-pointer font-semibold">Model usage{compare && " · previous → this run"}</summary>
       {modelChanges(run, previous).map(({ current, before }) => {
         const model = current ?? before!
         const metric = (field: "calls" | "tokensIn" | "tokensOut" | "cacheReadTokens" | "cacheWriteTokens") =>
@@ -65,7 +65,10 @@ function Receipt({ run, comparison, previous }: { run: GatewayRun; comparison?: 
   )
 }
 
-export default async function RunReceipts({ params }: { params: Promise<{ agentId: string }> }) {
+export default async function RunReceipts({ params, searchParams }: {
+  params: Promise<{ agentId: string }>
+  searchParams: Promise<{ run?: string | string[] }>
+}) {
   const view = await getViewWallet()
   if (!view?.isSession) notFound()
   const { agentId } = await params
@@ -75,10 +78,13 @@ export default async function RunReceipts({ params }: { params: Promise<{ agentI
     select: { isActive: true, dailyTokenBudgetUsd: true, name: true, walletId: true, wallet: { select: { name: true } } },
   })
   if (!agent) notFound()
-  const { runs, hasMore } = await getGatewayRuns(agent.walletId, agentId)
-  const [latest, ...history] = runs
+  const { run: requested } = await searchParams
+  const { runs, hasMore } = await getGatewayRuns(agent.walletId, agentId, typeof requested === "string" ? requested : undefined)
+  const index = requested === undefined ? 0 : runs.findIndex(run => run.runId === requested)
+  const selected = runs[index]
+  const history = runs.slice(index + 1)
   const previous = history.find(comparable)
-  const baseline = latest && runBaseline(latest, history)
+  const baseline = selected && runBaseline(selected, history)
   const manage = view.id === agent.walletId && hasRole(view.role, "admin")
   return (
     <div className="home sp-page">
@@ -92,17 +98,20 @@ export default async function RunReceipts({ params }: { params: Promise<{ agentI
           View agent
         </Link>
       </header>
-      {latest ? (
+      {requested !== undefined && (
+        <Link className="home-link" href={`/dashboard/spend/runs/${encodeURIComponent(agentId)}`}>View recent runs</Link>
+      )}
+      {selected ? (
         <>
           <section className="home-section">
-            <h2 className="home-h2 mb-3">Latest run</h2>
+            <h2 className="home-h2 mb-3">{requested === undefined ? "Latest run" : "Selected run"}</h2>
             {baseline && (
               <p className="mb-3 text-sm">
                 {baseline.unusual && <strong className="text-[var(--d-wait)]">Unusual cost · At least twice the median. </strong>}
                 Agent median {runCost(baseline.median)} across {baseline.count} prior runs with settled calls, complete accounting and no budget denials.
               </p>
             )}
-            <ul className="g-panel"><Receipt run={latest} previous={previous} comparison={compareRuns(latest, previous)} /></ul>
+            <ul className="g-panel"><Receipt run={selected} previous={previous} comparison={compareRuns(selected, previous)} /></ul>
             <p className="pol-hint mt-3">
               Times show the first gateway record for each run ID. Costs include recorded model usage only.
               More calls can arrive even after all existing calls settle. Job completion is tracked by the launcher.
@@ -111,11 +120,19 @@ export default async function RunReceipts({ params }: { params: Promise<{ agentI
           {manage && <RunControls key={agentId} agentId={agentId} dailyTokenBudgetUsd={agent.dailyTokenBudgetUsd} isActive={agent.isActive} />}
           {history.length > 0 && (
             <section className="home-section">
-              <h2 className="home-h2 mb-3">Earlier runs {hasMore && <span>Showing the latest {runs.length} runs in total</span>}</h2>
+              <h2 className="home-h2 mb-3">Earlier runs {hasMore && requested === undefined && <span>Showing the latest {runs.length} runs in total</span>}</h2>
               <ul className="g-panel">{history.map(run => <Receipt key={run.runId} run={run} />)}</ul>
             </section>
           )}
         </>
+      ) : requested !== undefined ? (
+        <section className="g-panel sp-review">
+          <h2 className="home-h2">Run unavailable</h2>
+          <p className="pol-hint">
+            This run wasn’t found for this agent.
+
+          </p>
+        </section>
       ) : (
         <section className="g-panel sp-review">
           <h2 className="home-h2">No tagged gateway runs yet</h2>

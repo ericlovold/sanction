@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from "crypto"
 import { decryptCredentialEnvelope } from "./credentialCrypto"
 import { db } from "./db"
+import { runCost } from "./runReceiptView"
 import { withTenant } from "./rls"
 import { issueSlackActionToken, postSlackChat, isSlackArchiveUrl, slackInteractivePayload, slackApprovalReview, slackInstallGeneration, type SlackInstallIdentity } from "./slack"
 import { slackOAuthLabel, reconcileSlackDelivery } from "./slackOAuth"
@@ -197,6 +198,50 @@ function installReceives(events: string[], event: string): boolean {
   return events.includes(event) || events.includes("*")
 }
 
+async function sendSlackInstall(walletId: string, row: SlackInstallIdentity & { keyId: string | null }, payload: string) {
+  const token = await decryptCredentialEnvelope({
+    encryptedValue: row.botTokenEnc,
+    walletId,
+    label: slackOAuthLabel(row.teamId),
+    keyId: row.keyId,
+  })
+  const result = await postSlackChat(row.channelId, payload, token)
+  await reconcileSlackDelivery(walletId, row, result)
+  return result.ok
+}
+
+// Reuse the budget alert subscription without publishing a budget.threshold
+// webhook. A spike is informational and has no approval action.
+export async function sendRunSpikeSlack(walletId: string, alert: {
+  agentId: string
+  agentName: string
+  runId: string
+  costUsd: number
+  median: number
+  count: number
+  startedAt: Date
+}): Promise<boolean> {
+  const installs = (await listSlackInstalls(walletId)).filter(row =>
+    row.installedAt <= alert.startedAt && installReceives(row.events, "budget.threshold"),
+  )
+  if (!installs.length) return false
+
+  const url = `https://getsanction.com/dashboard/spend/runs/${encodeURIComponent(alert.agentId)}?run=${encodeURIComponent(alert.runId)}`
+  const summary = `Run cost spike — ${runCost(alert.costUsd)} vs. a median of ${runCost(alert.median)} across this agent’s previous ${alert.count} comparable runs.`
+  // Keep user text out of both Slack's mrkdwn link and the notification fallback.
+  const name = alert.agentName.replace(/\s+/g, " ").trim().slice(0, 200)
+    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+  const payload = JSON.stringify({
+    text: `${summary} ${url}`,
+    blocks: [
+      { type: "section", text: { type: "plain_text", text: `${summary}\nAgent: ${name}\nStarted: ${alert.startedAt.toISOString()}` } },
+      { type: "section", text: { type: "mrkdwn", verbatim: true, text: `<${url}|Inspect run>` } },
+    ],
+  })
+  const deliveries = await Promise.allSettled(installs.map(row => sendSlackInstall(walletId, row, payload)))
+  return deliveries.some(result => result.status === "fulfilled" && result.value === true)
+}
+
 async function deliverSlackInstalls(
   walletId: string,
   event: string,
@@ -219,14 +264,7 @@ async function deliverSlackInstalls(
           ? await issueSlackActionToken({ walletId, approvalId, teamId: row.teamId, channelId: row.channelId, ...slackInstallGeneration(row) })
           : undefined
         const payload = slackInteractivePayload(event, data, slackText(event, data), actionToken)
-        const token = await decryptCredentialEnvelope({
-          encryptedValue: row.botTokenEnc,
-          walletId,
-          label: slackOAuthLabel(row.teamId),
-          keyId: row.keyId,
-        })
-        const result = await postSlackChat(row.channelId, payload, token)
-        await reconcileSlackDelivery(walletId, row, result)
+        return sendSlackInstall(walletId, row, payload)
       }),
   )
 }
