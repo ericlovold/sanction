@@ -9,6 +9,7 @@ vi.mock("@/lib/rls", () => ({
   withTenant: vi.fn((_walletId: string, fn: (tx: unknown) => unknown) => fn({ slackInstall: { findMany, findFirst, updateMany } })),
 }))
 
+import { slackDecisionFromPayload } from "@/lib/slack"
 import { withTenant } from "@/lib/rls"
 import { sendRunSpikeSlack } from "@/lib/webhooks"
 
@@ -78,7 +79,7 @@ describe("sendRunSpikeSlack", () => {
     }
   })
 
-  it("sends a read-only receipt link and confines escaped agent text to plain text", async () => {
+  it("sends dashboard links and confines escaped agent text to plain text", async () => {
     post.mockResolvedValue(Response.json({ ok: true }))
     expect(await sendRunSpikeSlack("w", alert)).toBe(true)
     expect(decrypt).toHaveBeenCalledWith({ walletId: "w", label: "slack:bot:T1", keyId: "k1", encryptedValue: "enc" })
@@ -90,13 +91,28 @@ describe("sendRunSpikeSlack", () => {
     expect(payload.text).not.toContain("@U1")
     expect(payload.text).toContain("/dashboard/spend/alerts/alert%2Fa%7C%3E")
     expect(request.body).not.toContain(alert.runId)
-    expect(payload.blocks).toHaveLength(2)
+    expect(payload.blocks).toHaveLength(3)
     expect(payload.blocks[0].text.type).toBe("plain_text")
     expect(payload.blocks[0].text.text).toContain("Agent &lt;!channel&gt; &amp; &lt;@U1&gt;")
     expect(payload.blocks[0].text.text).toContain("$0.0123 vs. a median of $0.005")
     expect(payload.blocks[0].text.text).toContain(alert.startedAt.toISOString())
-    expect(payload.blocks[1].text.text).toBe("<https://getsanction.com/dashboard/spend/alerts/alert%2Fa%7C%3E|Inspect run>")
-    expect(request.body).not.toContain("actions")
+    const url = "https://getsanction.com/dashboard/spend/alerts/alert%2Fa%7C%3E"
+    expect(payload.blocks[1].text.text).toContain(`<${url}|Inspect run>`)
+    expect(payload.blocks[1].text.text).toContain("A Sanction admin must confirm changes")
+    expect(payload.blocks[2]).toEqual({
+      type: "actions",
+      elements: [
+        { type: "button", text: { type: "plain_text", text: "Pause agent" }, action_id: "run_spike_pause", url: `${url}?action=pause` },
+        { type: "button", text: { type: "plain_text", text: "Adjust budget" }, action_id: "run_spike_budget", url: `${url}?action=budget` },
+      ],
+    })
+    for (const button of payload.blocks[2].elements) {
+      // Even with a value present, navigation IDs must never map to approval decisions.
+      expect(slackDecisionFromPayload({
+        type: "block_actions", team: { id: install.teamId }, channel: { id: install.channelId },
+        actions: [{ ...button, value: "token" }],
+      })).toBeNull()
+    }
   })
 
   it("counts a wildcard delivery even if another install cannot decrypt", async () => {

@@ -56,6 +56,14 @@ receive at most one notification attempt per run. If delivery fails, check
 Home. Alerts leave the agent’s budget and permissions unchanged. Open the
 receipt in the wallet where the run was metered, even if the agent has moved.
 
+In a Slack alert, **Pause agent** opens a confirmation in Sanction.
+Confirming disables the agent’s key and revokes active execution tokens.
+Calls already in progress may finish. Use Agents to turn it back on.
+**Adjust budget** opens the daily model limit for all runs by that agent.
+Save a dollar amount or clear the field to use the wallet default. Only
+the current wallet owner or an admin can make changes. Opening a link
+does nothing to the agent, and a moved agent’s old receipt stays read-only.
+
 For rollback, disable the run-spikes schedule and retain the
 `gateway_run_spike` exclusion in the AI Spend query so these rows cannot
 displace connector alerts. Keep the alert receipt route or let it return
