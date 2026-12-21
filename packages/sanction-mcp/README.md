@@ -68,6 +68,10 @@ Anthropic key at API prices, not to your Claude login. A set
 it. To turn the gateway off, remove the two settings and run
 `security delete-generic-password -s sanction-seat-key`.
 
+The plugin and the gateway each hold the seat key. Change the seat with
+`init --gateway` so both move together; plain `init` tells you when the
+Keychain still holds another seat's key.
+
 ## Hosted connection (no npm install)
 
 Use `https://getsanction.com/mcp` with a secret `x-api-key` header containing

@@ -120,9 +120,16 @@ export function keyProblem(value: string): string | null {
  * budget is spent, or the wallet has no Anthropic key. Otherwise it reaches
  * Anthropic, which checks the credential before the body, so Anthropic's
  * `invalid_request_error` is the one answer that proves the whole path.
+ *
+ * The whole body must be one JSON object. This answer is the only gate before
+ * settings change, so a matching object after other text does not count.
  */
 export function gatewayProblem(probe: { status: number; body: string }): string | null {
-  const parsed = parseJson(probe.body)
+  let parsed: Record<string, unknown> | null = null
+  try {
+    const value: unknown = JSON.parse(probe.body)
+    if (isObject(value)) parsed = value
+  } catch { /* not JSON: no code, no upstream type */ }
   const code = typeof parsed?.code === "string" ? parsed.code : ""
   const upstream = parsed?.type === "error" && isObject(parsed.error) && typeof parsed.error.type === "string" ? parsed.error.type : ""
   if (probe.status === 400 && upstream === "invalid_request_error") return null
@@ -148,6 +155,26 @@ async function readSettings(io: InitIo): Promise<Settings | string> {
   try { value = JSON.parse(text) } catch { return `${path} is not valid JSON, so it was left alone.` }
   if (!isObject(value) || (value.env !== undefined && !isObject(value.env))) return `${path} is not in the expected shape, so it was left alone.`
   return { path, value }
+}
+
+/** The seat key the gateway's Keychain item holds, or "" when there is none. */
+async function keychainKey(io: InitIo): Promise<string> {
+  const item = await io.run("security", KEYCHAIN_READ).catch(() => null)
+  const value = item?.code === 0 ? item.stdout.trim() : ""
+  return keyProblem(value) ? "" : value
+}
+
+/**
+ * Say so when the gateway's Keychain item is for another seat than `key`.
+ * Approvals would then go to one seat and model spend to another. It is only
+ * detectable while this run holds the key: Claude Code never hands it back.
+ */
+async function warnOtherSeat(io: InitIo, key: string): Promise<void> {
+  if (io.platform !== "darwin") return
+  const other = await keychainKey(io)
+  if (!other || other === key) return
+  io.print(`The Keychain item ${KEYCHAIN_SERVICE} holds a different seat key. If the gateway is on, approvals now use this seat while model requests are still charged to the other one.`)
+  io.print("To move the gateway to this seat, run `npx sanction-mcp init --gateway` and enter this key again when asked.")
 }
 
 const show = (args: string[]) => `claude ${args.filter(arg => arg !== "--json").join(" ")}`
@@ -222,18 +249,22 @@ export async function runInit(argv: string[], io: InitIo): Promise<number> {
   let key = io.env.SANCTION_AGENT_KEY?.trim() ?? ""
   // The gateway needs the key itself. Claude Code does not hand back the one
   // it stored; the Keychain does, if an earlier run put it there.
-  let inKeychain = ""
-  if (gateway && !key) {
-    const item = await io.run("security", KEYCHAIN_READ)
-    const value = item.code === 0 ? item.stdout.trim() : ""
-    if (!keyProblem(value)) inKeychain = value
-  }
+  const inKeychain = gateway && !key ? await keychainKey(io) : ""
   if (alreadySet && !key) {
     if (gateway && !inKeychain) {
       io.print("A seat key is already stored, but the gateway needs it too and Claude Code does not hand it back.")
     } else {
-      const replace = !assumeYes && io.interactive && yes(await io.ask("A seat key is already stored. Replace it? [y/N] "))
-      if (!replace) { io.print("Kept the stored key."); return done(inKeychain) }
+      const question = gateway ? "A seat key is already stored, and the Keychain holds one for the gateway. Enter the key again to set both? [y/N] " : "A seat key is already stored. Replace it? [y/N] "
+      const replace = !assumeYes && io.interactive && yes(await io.ask(question))
+      if (!replace) {
+        io.print("Kept the stored key.")
+        if (gateway) {
+          // The two stores cannot be compared, so say which one the gateway follows.
+          io.print("The gateway uses the seat key in the Keychain. Claude Code does not hand back the plugin's key, so this run cannot check that both are the same seat.")
+          io.print("If you changed the seat after turning the gateway on, run this again and enter that seat's key.")
+        }
+        return done(inKeychain)
+      }
     }
   }
   if (key) {
@@ -269,6 +300,9 @@ export async function runInit(argv: string[], io: InitIo): Promise<number> {
     return 1
   }
   io.print("Key stored in Claude Code's secure storage.")
+  // Without the flag the Keychain is only read: an earlier `--gateway` run may
+  // have left it on another seat, and this is the one moment that shows.
+  if (!gateway) await warnOtherSeat(io, key)
   return done(key)
 }
 
@@ -299,11 +333,13 @@ async function turnOnGateway(io: InitIo, key: string, assumeYes: boolean): Promi
   // 1. Ask the gateway before touching anything: settings that point Claude
   // Code at a gateway that cannot pay for it would stop Claude Code working.
   const problem = gatewayProblem(await io.post(GATEWAY_PROBE, { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": key }, "{}"))
-  if (problem) { io.print(`The gateway was not turned on. ${problem}`); io.print(unchanged); return false }
+  // The plugin may just have been given this key while the Keychain keeps an older one.
+  const stop = async (reason: string) => { io.print(reason); io.print(unchanged); await warnOtherSeat(io, key); return false }
+  if (problem) return stop(`The gateway was not turned on. ${problem}`)
 
   // 2. Read the settings again: installing the plugin writes to this file.
   const settings = await readSettings(io)
-  if (typeof settings === "string") { io.print(`The gateway was not turned on. ${settings}`); io.print(unchanged); return false }
+  if (typeof settings === "string") return stop(`The gateway was not turned on. ${settings}`)
   const { path, value } = settings
   const env = isObject(value.env) ? value.env : {}
   const clashes = [
@@ -312,7 +348,7 @@ async function turnOnGateway(io: InitIo, key: string, assumeYes: boolean): Promi
   ].filter(Boolean)
   if (clashes.length > 0) {
     const replace = !assumeYes && io.interactive && yes(await io.ask(`${path} already sets ${clashes.join(" and ")} to something else. Replace? [y/N] `))
-    if (!replace) { io.print(`The gateway was not turned on: ${path} already sets ${clashes.join(" and ")}, and it was left as it is.`); io.print(unchanged); return false }
+    if (!replace) return stop(`The gateway was not turned on: ${path} already sets ${clashes.join(" and ")}, and it was left as it is.`)
   }
 
   // 3. The Keychain, on stdin so the key is in no argument list. The key's
@@ -339,8 +375,11 @@ async function turnOnGateway(io: InitIo, key: string, assumeYes: boolean): Promi
   io.print(`  Settings: ${path} (env.ANTHROPIC_BASE_URL and apiKeyHelper)`)
   io.print(`  Seat key: Keychain item ${KEYCHAIN_SERVICE}`)
   io.print("When the seat's budget cannot cover a request, Claude Code shows API Error 402. Each request reserves its largest possible cost first, so leave headroom.")
+  // Claude Code ranks both above apiKeyHelper, wherever they are set, and would
+  // send that credential to the gateway in place of the seat key.
   for (const name of ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]) {
-    if (io.env[name]) io.print(`${name} is set in this shell. Claude Code uses it instead of the seat key, and the gateway then refuses the request; unset it.`)
+    const where = [io.env[name] ? "in this shell" : "", env[name] !== undefined ? `under env in ${path}` : ""].filter(Boolean).join(" and ")
+    if (where) io.print(`${name} is set ${where}. Claude Code sends it instead of the seat key, and the gateway refuses it; remove it.`)
   }
   io.print("To turn it off, remove those two settings and run:")
   io.print(`  security delete-generic-password -s ${KEYCHAIN_SERVICE}`)

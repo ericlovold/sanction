@@ -1725,12 +1725,12 @@ var require_code2 = __commonJS({
       });
     }
     exports.checkReportMissingProp = checkReportMissingProp;
-    function checkMissingProp({ gen, data, it: { opts } }, properties, missing) {
-      return (0, codegen_1.or)(...properties.map((prop) => (0, codegen_1.and)(noPropertyInData(gen, data, prop, opts.ownProperties), (0, codegen_1._)`${missing} = ${prop}`)));
+    function checkMissingProp({ gen, data, it: { opts } }, properties, missing2) {
+      return (0, codegen_1.or)(...properties.map((prop) => (0, codegen_1.and)(noPropertyInData(gen, data, prop, opts.ownProperties), (0, codegen_1._)`${missing2} = ${prop}`)));
     }
     exports.checkMissingProp = checkMissingProp;
-    function reportMissingProp(cxt, missing) {
-      cxt.setParams({ missingProperty: missing }, true);
+    function reportMissingProp(cxt, missing2) {
+      cxt.setParams({ missingProperty: missing2 }, true);
       cxt.error();
     }
     exports.reportMissingProp = reportMissingProp;
@@ -5292,14 +5292,14 @@ var require_required = __commonJS({
           }
         }
         function exitOnErrorMode() {
-          const missing = gen.let("missing");
+          const missing2 = gen.let("missing");
           if (useLoop || $data) {
             const valid = gen.let("valid", true);
-            cxt.block$data(valid, () => loopUntilMissing(missing, valid));
+            cxt.block$data(valid, () => loopUntilMissing(missing2, valid));
             cxt.ok(valid);
           } else {
-            gen.if((0, code_1.checkMissingProp)(cxt, schema, missing));
-            (0, code_1.reportMissingProp)(cxt, missing);
+            gen.if((0, code_1.checkMissingProp)(cxt, schema, missing2));
+            (0, code_1.reportMissingProp)(cxt, missing2);
             gen.else();
           }
         }
@@ -5309,10 +5309,10 @@ var require_required = __commonJS({
             gen.if((0, code_1.noPropertyInData)(gen, data, prop, opts.ownProperties), () => cxt.error());
           });
         }
-        function loopUntilMissing(missing, valid) {
-          cxt.setParams({ missingProperty: missing });
-          gen.forOf(missing, schemaCode, () => {
-            gen.assign(valid, (0, code_1.propertyInData)(gen, data, missing, opts.ownProperties));
+        function loopUntilMissing(missing2, valid) {
+          cxt.setParams({ missingProperty: missing2 });
+          gen.forOf(missing2, schemaCode, () => {
+            gen.assign(valid, (0, code_1.propertyInData)(gen, data, missing2, opts.ownProperties));
             gen.if((0, codegen_1.not)(valid), () => {
               cxt.error();
               gen.break();
@@ -5850,7 +5850,7 @@ var require_dependencies = __commonJS({
       const { gen, data, it } = cxt;
       if (Object.keys(propertyDeps).length === 0)
         return;
-      const missing = gen.let("missing");
+      const missing2 = gen.let("missing");
       for (const prop in propertyDeps) {
         const deps = propertyDeps[prop];
         if (deps.length === 0)
@@ -5868,8 +5868,8 @@ var require_dependencies = __commonJS({
             }
           });
         } else {
-          gen.if((0, codegen_1._)`${hasProperty} && (${(0, code_1.checkMissingProp)(cxt, deps, missing)})`);
-          (0, code_1.reportMissingProp)(cxt, missing);
+          gen.if((0, codegen_1._)`${hasProperty} && (${(0, code_1.checkMissingProp)(cxt, deps, missing2)})`);
+          (0, code_1.reportMissingProp)(cxt, missing2);
           gen.else();
         }
       }
@@ -37271,7 +37271,12 @@ function keyProblem(value) {
   return null;
 }
 function gatewayProblem(probe) {
-  const parsed = parseJson(probe.body);
+  let parsed = null;
+  try {
+    const value = JSON.parse(probe.body);
+    if (isObject2(value)) parsed = value;
+  } catch {
+  }
   const code = typeof parsed?.code === "string" ? parsed.code : "";
   const upstream = parsed?.type === "error" && isObject2(parsed.error) && typeof parsed.error.type === "string" ? parsed.error.type : "";
   if (probe.status === 400 && upstream === "invalid_request_error") return null;
@@ -37301,6 +37306,18 @@ async function readSettings(io) {
   }
   if (!isObject2(value) || value.env !== void 0 && !isObject2(value.env)) return `${path} is not in the expected shape, so it was left alone.`;
   return { path, value };
+}
+async function keychainKey(io) {
+  const item = await io.run("security", KEYCHAIN_READ).catch(() => null);
+  const value = item?.code === 0 ? item.stdout.trim() : "";
+  return keyProblem(value) ? "" : value;
+}
+async function warnOtherSeat(io, key) {
+  if (io.platform !== "darwin") return;
+  const other = await keychainKey(io);
+  if (!other || other === key) return;
+  io.print(`The Keychain item ${KEYCHAIN_SERVICE} holds a different seat key. If the gateway is on, approvals now use this seat while model requests are still charged to the other one.`);
+  io.print("To move the gateway to this seat, run `npx sanction-mcp init --gateway` and enter this key again when asked.");
 }
 var show = (args) => `claude ${args.filter((arg) => arg !== "--json").join(" ")}`;
 var yes = (answer) => /^y(es)?$/i.test(answer.trim());
@@ -37384,19 +37401,19 @@ ${USAGE}`);
   const before = parseJson((await io.run("claude", CONFIGURE_READ)).stdout);
   const alreadySet = Array.isArray(before?.configured) && before.configured.includes(KEY_OPTION);
   let key = io.env.SANCTION_AGENT_KEY?.trim() ?? "";
-  let inKeychain = "";
-  if (gateway && !key) {
-    const item = await io.run("security", KEYCHAIN_READ);
-    const value = item.code === 0 ? item.stdout.trim() : "";
-    if (!keyProblem(value)) inKeychain = value;
-  }
+  const inKeychain = gateway && !key ? await keychainKey(io) : "";
   if (alreadySet && !key) {
     if (gateway && !inKeychain) {
       io.print("A seat key is already stored, but the gateway needs it too and Claude Code does not hand it back.");
     } else {
-      const replace = !assumeYes && io.interactive && yes(await io.ask("A seat key is already stored. Replace it? [y/N] "));
+      const question = gateway ? "A seat key is already stored, and the Keychain holds one for the gateway. Enter the key again to set both? [y/N] " : "A seat key is already stored. Replace it? [y/N] ";
+      const replace = !assumeYes && io.interactive && yes(await io.ask(question));
       if (!replace) {
         io.print("Kept the stored key.");
+        if (gateway) {
+          io.print("The gateway uses the seat key in the Keychain. Claude Code does not hand back the plugin's key, so this run cannot check that both are the same seat.");
+          io.print("If you changed the seat after turning the gateway on, run this again and enter that seat's key.");
+        }
         return done(inKeychain);
       }
     }
@@ -37439,6 +37456,7 @@ ${USAGE}`);
     return 1;
   }
   io.print("Key stored in Claude Code's secure storage.");
+  if (!gateway) await warnOtherSeat(io, key);
   return done(key);
 }
 async function finish(io) {
@@ -37462,17 +37480,15 @@ async function finishWithGateway(io, key, assumeYes) {
 async function turnOnGateway(io, key, assumeYes) {
   const unchanged = "Claude Code's settings and the Keychain were not changed.";
   const problem = gatewayProblem(await io.post(GATEWAY_PROBE, { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": key }, "{}"));
-  if (problem) {
-    io.print(`The gateway was not turned on. ${problem}`);
+  const stop = async (reason) => {
+    io.print(reason);
     io.print(unchanged);
+    await warnOtherSeat(io, key);
     return false;
-  }
+  };
+  if (problem) return stop(`The gateway was not turned on. ${problem}`);
   const settings = await readSettings(io);
-  if (typeof settings === "string") {
-    io.print(`The gateway was not turned on. ${settings}`);
-    io.print(unchanged);
-    return false;
-  }
+  if (typeof settings === "string") return stop(`The gateway was not turned on. ${settings}`);
   const { path, value } = settings;
   const env = isObject2(value.env) ? value.env : {};
   const clashes = [
@@ -37481,11 +37497,7 @@ async function turnOnGateway(io, key, assumeYes) {
   ].filter(Boolean);
   if (clashes.length > 0) {
     const replace = !assumeYes && io.interactive && yes(await io.ask(`${path} already sets ${clashes.join(" and ")} to something else. Replace? [y/N] `));
-    if (!replace) {
-      io.print(`The gateway was not turned on: ${path} already sets ${clashes.join(" and ")}, and it was left as it is.`);
-      io.print(unchanged);
-      return false;
-    }
+    if (!replace) return stop(`The gateway was not turned on: ${path} already sets ${clashes.join(" and ")}, and it was left as it is.`);
   }
   const account = /^[A-Za-z0-9._-]{1,64}$/.test(io.env.USER ?? "") ? io.env.USER : "sanction";
   const added = await io.run("security", ["-i"], `add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${account} -w ${key}
@@ -37508,7 +37520,8 @@ async function turnOnGateway(io, key, assumeYes) {
   io.print(`  Seat key: Keychain item ${KEYCHAIN_SERVICE}`);
   io.print("When the seat's budget cannot cover a request, Claude Code shows API Error 402. Each request reserves its largest possible cost first, so leave headroom.");
   for (const name of ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]) {
-    if (io.env[name]) io.print(`${name} is set in this shell. Claude Code uses it instead of the seat key, and the gateway then refuses the request; unset it.`);
+    const where = [io.env[name] ? "in this shell" : "", env[name] !== void 0 ? `under env in ${path}` : ""].filter(Boolean).join(" and ");
+    if (where) io.print(`${name} is set ${where}. Claude Code sends it instead of the seat key, and the gateway refuses it; remove it.`);
   }
   io.print("To turn it off, remove those two settings and run:");
   io.print(`  security delete-generic-password -s ${KEYCHAIN_SERVICE}`);
@@ -37517,10 +37530,40 @@ async function turnOnGateway(io, key, assumeYes) {
 
 // lib/mcpInitIo.ts
 import { spawn } from "node:child_process";
-import { mkdir, readFile as readFileText, writeFile as writeFileText } from "node:fs/promises";
+import { mkdir, open as openFile, readFile as readFileText, readlink, realpath, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, resolve as resolvePath } from "node:path";
 import { createInterface } from "node:readline";
+var missing = (error62) => error62.code === "ENOENT";
+async function replaceFile(path, text) {
+  await mkdir(dirname(path), { recursive: true });
+  let target = path;
+  let mode;
+  try {
+    target = await realpath(path);
+    mode = (await stat(target)).mode & 4095;
+  } catch (error62) {
+    if (!missing(error62)) throw error62;
+    const link = await readlink(path).catch(() => null);
+    if (link !== null) target = resolvePath(dirname(path), link);
+  }
+  const temp = `${target}.sanction-${process.pid}.tmp`;
+  const handle = await openFile(temp, "wx", mode ?? 438);
+  try {
+    try {
+      await handle.writeFile(text);
+      if (mode !== void 0) await handle.chmod(mode);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(temp, target);
+  } catch (error62) {
+    await rm(temp, { force: true }).catch(() => {
+    });
+    throw error62;
+  }
+}
 function nodeIo() {
   const run = (command, args, input2) => new Promise((resolve) => {
     const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], shell: process.platform === "win32" });
@@ -37603,10 +37646,6 @@ function nodeIo() {
       throw error62;
     }
   };
-  const writeFile = async (path, text) => {
-    await mkdir(dirname(path), { recursive: true });
-    await writeFileText(path, text);
-  };
   return {
     run,
     ask,
@@ -37615,7 +37654,7 @@ function nodeIo() {
     check: check2,
     post,
     readFile,
-    writeFile,
+    writeFile: replaceFile,
     print: (line) => process.stdout.write(line + "\n"),
     env: process.env,
     nodeVersion: process.version,

@@ -256,6 +256,8 @@ describe("sanction-mcp init --gateway", () => {
     expect(gatewayProblem(READY)).toBeNull()
     expect(gatewayProblem(anthropic(404, "invalid_request_error"))).not.toBeNull()
     expect(gatewayProblem(anthropic(400, "not_found_error"))).not.toBeNull()
+    // The body must be that object and nothing else.
+    for (const body of [`progress\n${READY.body}`, `${READY.body}\n{}`, JSON.stringify([JSON.parse(READY.body)])]) expect(gatewayProblem({ status: 400, body })).not.toBeNull()
   })
 
   it("stops before any change off macOS or when the settings file cannot be edited safely", async () => {
@@ -341,6 +343,52 @@ describe("sanction-mcp init --gateway", () => {
     expect(await runInit(["--gateway", "--yes"], io)).toBe(0)
     expect(text()).toContain("ANTHROPIC_API_KEY is set in this shell")
     expect(text()).not.toContain("sk-ant-x")
+
+    // The settings file can set them too, and Claude Code ranks those the same.
+    const inFile = fake({ env: { SANCTION_AGENT_KEY: KEY, ANTHROPIC_AUTH_TOKEN: "tok-shell" }, settings: JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: "tok-file" } }) })
+    expect(await runInit(["--gateway", "--yes"], inFile.io)).toBe(0)
+    expect(inFile.text()).toContain(`ANTHROPIC_AUTH_TOKEN is set in this shell and under env in ${SETTINGS}`)
+    expect(inFile.text()).not.toMatch(/tok-(shell|file)/)
+    // It is reported, not removed: the file is the person's.
+    expect(inFile.settings().env.ANTHROPIC_AUTH_TOKEN).toBe("tok-file")
+  })
+
+  it("says so when the plugin and the Keychain would be on different seats", async () => {
+    const OTHER = "pxy_" + "b".repeat(64)
+    const differs = /holds a different seat key/
+    // Plain init stores a new key while an earlier --gateway run left another in the Keychain.
+    const moved = fake({ env: { SANCTION_AGENT_KEY: KEY }, keychain: OTHER })
+    expect(await runInit(["--yes"], moved.io)).toBe(0)
+    expect(moved.text()).toMatch(differs)
+    expect(moved.text()).toContain("init --gateway")
+    // It reads the Keychain and never writes it or shows either key.
+    expect(moved.state.keychain).toBe(OTHER)
+    expect(moved.state.calls.some(call => call.args[0] === "-i")).toBe(false)
+    expect(moved.text()).not.toMatch(/pxy_/)
+
+    const same = fake({ env: { SANCTION_AGENT_KEY: KEY }, keychain: KEY })
+    expect(await runInit(["--yes"], same.io)).toBe(0)
+    expect(same.text()).not.toMatch(differs)
+
+    // A gateway run that stores the new key in the plugin and then stops leaves the same split.
+    const stopped = fake({ env: { SANCTION_AGENT_KEY: KEY }, keychain: OTHER, probe: sanction(402) })
+    expect(await runInit(["--gateway", "--yes"], stopped.io)).toBe(1)
+    expect(stopped.state.stored).toBe(KEY)
+    expect(stopped.state.keychain).toBe(OTHER)
+    expect(stopped.text()).toMatch(differs)
+
+    // Reusing the Keychain key: the two stores cannot be compared, and it says which one the gateway follows.
+    const reused = fake({ stored: OTHER, keychain: KEY })
+    expect(await runInit(["--gateway", "--yes"], reused.io)).toBe(0)
+    expect(reused.text()).toContain("cannot check that both are the same seat")
+    expect(reused.state.stored).toBe(OTHER)
+
+    // Entering the key again sets both.
+    const both = fake({ stored: OTHER, keychain: OTHER, answers: ["y", "y"], secrets: [KEY] })
+    expect(await runInit(["--gateway"], both.io)).toBe(0)
+    expect(vi.mocked(both.io.ask).mock.calls[1][0]).toContain("Enter the key again to set both?")
+    expect(both.state.stored).toBe(KEY)
+    expect(both.state.keychain).toBe(KEY)
   })
 
   it("does none of it without the flag", async () => {
@@ -348,6 +396,11 @@ describe("sanction-mcp init --gateway", () => {
     expect(await runInit([], io)).toBe(0)
     expect(io.post).not.toHaveBeenCalled()
     expect(io.writeFile).not.toHaveBeenCalled()
-    expect(state.calls.some(call => call.command === "security")).toBe(false)
+    // On macOS it reads the gateway's Keychain item once, to compare seats, and writes nothing.
+    expect(state.calls.filter(call => call.command === "security").map(call => call.args)).toEqual([["find-generic-password", "-s", "sanction-seat-key", "-w"]])
+
+    const linux = fake({ answers: ["y"], secrets: [KEY], platform: "linux" })
+    expect(await runInit([], linux.io)).toBe(0)
+    expect(linux.state.calls.some(call => call.command === "security")).toBe(false)
   })
 })

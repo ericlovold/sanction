@@ -123,6 +123,8 @@ describe("Claude Code seat steps", () => {
     for (const html of [off, on]) {
       for (const value of [CLAUDE_CODE_KEYCHAIN_STORE, CLAUDE_CODE_GATEWAY_SETTINGS]) expect(html).toContain(`value="${escaped(value)}"`)
       expect(html).toContain("not by your Claude login")
+      // A credential in the environment outranks the helper, so the step says to remove it first.
+      expect(html).toMatch(/<code>ANTHROPIC_API_KEY<\/code> or <code>ANTHROPIC_AUTH_TOKEN<\/code> is set[\s\S]*remove it first[\s\S]*add these two entries/)
       // The key appears once, in step 1; the gateway step never repeats it.
       expect(html.split(fixture.key).length - 1).toBe(1)
     }

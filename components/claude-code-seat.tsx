@@ -114,6 +114,7 @@ export function ClaudeCodeSeat({ anthropicConnected = false }: { anthropicConnec
         <p className="add-pop-note">macOS. Usage is then paid by the wallet&rsquo;s Anthropic key at API prices, not by your Claude login. Each request reserves its largest possible cost first, so leave headroom.</p>
         <p className="add-pop-note">Store the key from step 1 in the Keychain. The command prompts for it, so the key stays out of your shell history:</p>
         <CopyField value={CLAUDE_CODE_KEYCHAIN_STORE} label="Keychain command" />
+        <p className="add-pop-note">If <code>ANTHROPIC_API_KEY</code> or <code>ANTHROPIC_AUTH_TOKEN</code> is set, in your shell profile or under <code>env</code> in a settings file, remove it first. Claude Code sends it instead of the seat key, and the gateway refuses it.</p>
         <p className="add-pop-note">Then add these two entries to <code>~/.claude/settings.json</code>, keeping what is already there:</p>
         <CopyField value={CLAUDE_CODE_GATEWAY_SETTINGS} label="Settings" />
         <Link href="/docs/gateway" className="home-link inline-block">Gateway setup and limits</Link>
