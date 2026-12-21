@@ -41,8 +41,10 @@ export function runBaseline(latest: GatewayRun, history: GatewayRun[]) {
   const count = values.length
   if (count < 3) return null
   const mid = Math.floor(count / 2)
-  const median = count % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2
-  return { count, median, unusual: median > 0 && latest.costUsd >= 2 * median }
+  // Match the alert snapshot precision. Sum the middle two values so a
+  // half-nanodollar median stays exact when computing the double threshold.
+  const threshold = Math.round(values[mid] * 1e9) + Math.round(values[count - 1 - mid] * 1e9)
+  return { count, median: threshold / 2e9, unusual: threshold > 0 && Math.round(latest.costUsd * 1e9) >= threshold }
 }
 
 export function modelChanges(run: GatewayRun, previous?: GatewayRun) {

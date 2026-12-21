@@ -53,3 +53,9 @@ it("skips denied and incomplete receipts without removing them from the history"
   expect(compareRuns({ ...run, costUsd: 2 }, prior)).toContain("previous comparable run")
   expect(history).toHaveLength(3)
 })
+
+it("includes the exact decimal threshold without rounding a lower cost up to it", () => {
+  const history = [0.05, 0.10, 0.20, 0.25].map(costUsd => ({ ...run, costUsd }))
+  expect(runBaseline({ ...run, costUsd: 0.30 }, history)).toEqual({ count: 4, median: 0.15, unusual: true })
+  expect(runBaseline({ ...run, costUsd: 0.299999999 }, history)?.unusual).toBe(false)
+})
