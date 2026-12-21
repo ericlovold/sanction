@@ -72,6 +72,10 @@ The plugin and the gateway each hold the seat key. Change the seat with
 `init --gateway` so both move together; plain `init` tells you when the
 Keychain still holds another seat's key.
 
+`init --gateway` succeeds only when it was given the seat key, since that is
+the one way it can put the plugin and the gateway on the same seat. Run again
+without the key and it changes nothing of the gateway's and exits non-zero.
+
 One Keychain item serves every Claude Code configuration of a macOS user
 (`CLAUDE_CONFIG_DIR`). `init --gateway` asks before replacing another seat's
 key there, and refuses under `--yes`.

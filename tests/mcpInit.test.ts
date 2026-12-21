@@ -223,16 +223,26 @@ describe("sanction-mcp init --gateway", () => {
     expect(await runInit(["--gateway"], first.io)).toBe(0)
     expect(first.settings()).toEqual(ON)
 
-    const again = fake({ stored: KEY, keychain: KEY, settings: JSON.stringify(ON) })
+    // Given the same key again: confirmed, and the settings file is not rewritten.
+    const again = fake({ stored: KEY, keychain: KEY, settings: JSON.stringify(ON), env: { SANCTION_AGENT_KEY: KEY } })
     expect(await runInit(["--gateway", "--yes"], again.io)).toBe(0)
     expect(again.settings()).toEqual({ ...ON, ...ENABLED })
     expect(again.io.writeFile).not.toHaveBeenCalled()
     expect(again.io.ask).not.toHaveBeenCalled()
-    // Without the key it touches nothing of the gateway's and does not call it on.
-    expect(again.io.post).not.toHaveBeenCalled()
-    expect(again.state.calls.some(call => call.args[0] === "-i")).toBe(false)
-    expect(again.text()).not.toContain("The gateway is on.")
-    expect(again.text()).toContain("Not checked: that the plugin and the gateway use the same seat")
+    expect(again.text()).toContain("The gateway is on.")
+
+    // Without the key it touches nothing of the gateway's, does not call it on, and fails:
+    // a script must not read an unconfirmed gateway as set up.
+    const keyless = fake({ stored: KEY, keychain: KEY, settings: JSON.stringify(ON) })
+    expect(await runInit(["--gateway", "--yes"], keyless.io)).toBe(1)
+    expect(keyless.io.post).not.toHaveBeenCalled()
+    expect(keyless.io.writeFile).not.toHaveBeenCalled()
+    expect(keyless.state.calls.some(call => call.args[0] === "-i")).toBe(false)
+    expect(keyless.text()).not.toContain("The gateway is on.")
+    expect(keyless.text()).toContain("The gateway was not confirmed")
+    // The same run without the flag is still a success: nothing about the gateway was asked.
+    const plain = fake({ stored: KEY, keychain: KEY, settings: JSON.stringify(ON) })
+    expect(await runInit(["--yes"], plain.io)).toBe(0)
     expect(again.io.askSecret).not.toHaveBeenCalled()
   })
 
@@ -311,9 +321,9 @@ describe("sanction-mcp init --gateway", () => {
   })
 
   it("never turns the gateway on from a key it was not given", async () => {
-    // Already on, key declined: the plugin is reported, the gateway is left alone.
+    // Already on, key declined: the plugin is reported, the gateway is left alone, and the run fails.
     const kept = fake({ stored: KEY, keychain: KEY, answers: ["y", "n"], settings: JSON.stringify(ON) })
-    expect(await runInit(["--gateway"], kept.io)).toBe(0)
+    expect(await runInit(["--gateway"], kept.io)).toBe(1)
     expect(vi.mocked(kept.io.ask).mock.calls[1][0]).toContain("Enter the key again to set both?")
     expect(kept.io.askSecret).not.toHaveBeenCalled()
     expect(kept.io.post).not.toHaveBeenCalled()
@@ -456,9 +466,9 @@ describe("sanction-mcp init --gateway", () => {
     expect(stopped.state.keychain).toBe(OTHER)
     expect(stopped.text()).toMatch(differs)
 
-    // No key given while the stores differ: it cannot tell, so it does not say the gateway is on.
+    // No key given while the stores differ: it cannot tell, so it fails and does not say the gateway is on.
     const reused = fake({ stored: OTHER, keychain: KEY, settings: JSON.stringify(ON) })
-    expect(await runInit(["--gateway", "--yes"], reused.io)).toBe(0)
+    expect(await runInit(["--gateway", "--yes"], reused.io)).toBe(1)
     expect(reused.text()).toContain("Not checked: that the plugin and the gateway use the same seat")
     expect(reused.text()).not.toContain("The gateway is on.")
     expect(reused.state.stored).toBe(OTHER)

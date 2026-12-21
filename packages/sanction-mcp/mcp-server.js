@@ -37421,13 +37421,13 @@ ${USAGE}`);
       if (!replace) {
         io.print("Kept the stored key.");
         const plugin = await finish(io);
-        if (gateway) {
-          io.print("");
-          io.print(`The gateway settings in ${settingsPath} were already in place. Nothing of the gateway's was changed or checked.`);
-          io.print("Not checked: that the plugin and the gateway use the same seat. Claude Code does not hand back the plugin's key.");
-          io.print("To set both from one key and confirm the gateway, run this again and enter the seat's key.");
-        }
-        return plugin;
+        if (!gateway) return plugin;
+        io.print("");
+        io.print("The gateway was not confirmed: this run was not given the seat key.");
+        io.print(`The gateway settings in ${settingsPath} were already in place, and nothing of the gateway's was changed.`);
+        io.print("Not checked: that the plugin and the gateway use the same seat. Claude Code does not hand back the plugin's key.");
+        io.print("To set both from one key and confirm the gateway, run this again and enter the seat's key, or set SANCTION_AGENT_KEY.");
+        return 1;
       }
     }
   }
