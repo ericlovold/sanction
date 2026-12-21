@@ -161,7 +161,7 @@ agents wherever they run. Pick the shortest path to your stack:
 
 | You want to… | Use | First step |
 |---|---|---|
-| Govern any MCP host (Claude Desktop, Cursor, …) | MCP wallet | Paste `https://getsanction.com/mcp` or `npx sanction-mcp` |
+| Connect an MCP host | MCP wallet | Paste `https://getsanction.com/mcp` or `npx sanction-mcp`. Claude's loop is verified; Cursor and Codex are in testing. |
 | Intercept tools/call and filter tools/list on an MCP server | MCP broker | Register the upstream, point the host at `/mcp/broker/<name>` |
 | Meter text-model spend with no code changes | LLM gateway | Point the SDK base URL at `/api/gateway/<provider>` |
 | Govern agents in a TypeScript app | SDK | `npm install sanction-sdk` |
@@ -171,7 +171,7 @@ agents wherever they run. Pick the shortest path to your stack:
 
 The full menu:
 
-- **MCP (agent wallet)** — paste `https://getsanction.com/mcp` (Streamable HTTP, `x-api-key`) or `npx sanction-mcp` in any MCP host. The agent carries the wallet. [Wallet Card](https://getsanction.com/.well-known/wallet-card.json) · [guide](docs/AGENT-WALLET.md)
+- **MCP (agent wallet)** — paste `https://getsanction.com/mcp` (Streamable HTTP, `x-api-key`) or `npx sanction-mcp` in an MCP host. The agent carries the wallet. Cooperative: the host must ask. Claude's full approval loop is verified; Cursor and Codex are in testing. [Wallet Card](https://getsanction.com/.well-known/wallet-card.json) · [guide](docs/AGENT-WALLET.md)
 - **AuthZEN PDP** — any [OpenID AuthZEN 1.0](https://openid.net/specs/authorization-api-1_0.html) enforcement point can use Sanction as its decision point, zero custom code ([guide](docs/AUTHZEN.md))
 - **TypeScript SDK** — `npm install sanction-sdk` ([source](sdk/)): `SanctionClient` (agent plane) and `SanctionAdminClient` (management plane), plus framework adapters (`SanctionMiddleware`, `sanctionTool`)
 - **REST API** — direct integration, OpenAPI 3.0 spec at `/api/openapi.json` (Bedrock-compatible)
