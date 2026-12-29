@@ -118,7 +118,7 @@ beforeEach(() => {
 describe("durable gateway admission", () => {
   it("commits a hold using the model's snapshotted rates before returning its ID", async () => {
     expect(await reserveGatewayBudget(AGENT, { ...INPUT, runId: RUN_ID })).toEqual({ exhausted: false, spent: 0, budget: 10, reservationId: "reservation-1" })
-    expect(dbMock.gatewayReservation.create).toHaveBeenCalledWith({ data: {
+    expect(dbMock.gatewayReservation.create).toHaveBeenCalledWith({ select: { id: true }, data: {
       agentId: AGENT.id, walletId: AGENT.walletId, ...INPUT, runId: RUN_ID, inputRateUsdPerMillion: 3, outputRateUsdPerMillion: 15, createdAt: expect.any(Date),
     } })
     expect(statements.map(({ kind }) => kind)).toEqual(["ancestry", "locks", "ancestry", "occupancy"])

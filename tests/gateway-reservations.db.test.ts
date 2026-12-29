@@ -6,9 +6,10 @@ import { db } from "@/lib/db"
 import { generateApiKey, generateManagementKey } from "@/lib/apiKey"
 import { reserveGatewayBudget, resolveGatewayBudget, releaseGatewayBudget, GATEWAY_HOLD_LIFETIME_MS } from "@/lib/gatewayBudget"
 
+const background = vi.hoisted(() => [] as Promise<void>[])
 vi.mock("next/server", async (importOriginal) => {
   const original = await importOriginal<typeof import("next/server")>()
-  return { ...original, after: () => {} }
+  return { ...original, after: (task: () => Promise<void>) => { background.push(task()) } }
 })
 vi.mock("@/lib/thresholds", () => ({ notifyTokenBudgetThreshold: vi.fn() }))
 
@@ -85,7 +86,7 @@ const gatewayBody = { model: "claude-sonnet-5", max_tokens: 1000, messages: [{ r
 
 async function gatewayRequest(wallet: Pick<TestWallet, "key">, stream = false, runId?: string) {
   const { POST } = await import("@/app/api/gateway/[provider]/[...path]/route")
-  return POST(new NextRequest("https://test.local/api/gateway/anthropic/v1/messages", {
+  const response = await POST(new NextRequest("https://test.local/api/gateway/anthropic/v1/messages", {
     method: "POST",
     headers: {
       "content-type": "application/json", "x-sanction-key": wallet.key,
@@ -94,6 +95,8 @@ async function gatewayRequest(wallet: Pick<TestWallet, "key">, stream = false, r
     },
     body: JSON.stringify({ ...gatewayBody, ...(stream ? { stream: true } : {}) }),
   }), { params: Promise.resolve({ provider: "anthropic", path: ["v1", "messages"] }) })
+  await Promise.all(background.splice(0))
+  return response
 }
 
 async function gatewayReservationSize(stream = false) {
@@ -199,6 +202,23 @@ describe.skipIf(!run)("gateway reservations (Postgres)", () => {
       responseAt: null, httpStatus: null, failedAt: null, settledAt: null,
     }))
     expect((await getGatewayTimeline(randomUUID(), wallet.agent.id, runId)).calls).toEqual([])
+  })
+
+  it("bounds the timeline, breaks ties by ID and leaves historical timing unknown", async () => {
+    const { getGatewayTimeline } = await import("@/lib/gatewayTimeline")
+    const wallet = await makeWallet()
+    const runId = randomUUID()
+    const createdAt = new Date()
+    const data = Array.from({ length: 21 }, () => ({
+      id: randomUUID(), agentId: wallet.agent.id, walletId: wallet.id, runId, model,
+      provider: "anthropic", reservedUsd: 1, inputRateUsdPerMillion: 1, outputRateUsdPerMillion: 2, createdAt,
+    }))
+    await db.gatewayReservation.createMany({ data })
+    const { calls, hasMore } = await getGatewayTimeline(wallet.id, wallet.agent.id, runId)
+    expect(hasMore).toBe(true)
+    expect(calls.map(call => call.id)).toEqual(data.map(row => row.id).sort().reverse().slice(0, 20))
+    expect(calls.every(call => call.attemptedAt === null && call.responseAt === null)).toBe(true)
+    expect(await getGatewayTimeline(wallet.id, wallet.agent.id, "invalid")).toEqual({ calls: [], hasMore: false })
   })
 
   it("scopes a provider rejection to its wallet, seat and run, excluding untagged calls", async () => {

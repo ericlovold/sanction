@@ -38,12 +38,17 @@ that same transaction. A failed receipt write rolls everything back.
 
 ## 2. Show what crossed the gateway
 
-Next, correlate the run ID and a per-call ID with reservation, dispatch
-attempt, response and settlement. Record a rejection only when the attempt
-can be safely attributed. Keep unverified run headers out of tenant history.
-Exercise a pause before admission, between admission and dispatch, and after
-dispatch. A lost response must leave the outcome unknown. Check retry
-deduplication and shared-budget concurrency before changing the hot path.
+The run page pairs each tagged hold with local dispatch and response
+observations using its reservation ID. A budget refusal has a decision ID.
+Unknown credentials, including a paused key, cannot add a run event.
+Background observation writes can arrive late or fail. Settlement and
+release still use the original reservation, even if timing is unavailable.
+
+The regression suite pauses before admission, after admission but before
+dispatch, and with a provider request outstanding. It also covers lost
+responses, partial usage, retry deduplication and shared-budget concurrency.
+A pause after admission can still be followed by dispatch. Closing that
+interval would require a separate change to enforcement semantics.
 
 ## 3. Attach provider evidence
 

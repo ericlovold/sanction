@@ -2,6 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { NextRequest } from "next/server"
 import { hashApiKey } from "../lib/apiKey"
 
+const background = vi.hoisted(() => [] as Promise<void>[])
+vi.mock("next/server", async (importOriginal) => {
+  const original = await importOriginal<typeof import("next/server")>()
+  return { ...original, after: (task: () => Promise<void>) => { background.push(task()) } }
+})
+
 // The LLM gateway proxy route: provider allowlist, x-sanction-key auth,
 // pre-call budget wall (402), header hygiene both directions, JSON metering,
 // and the 502 on an unreachable upstream. Pricing/extraction math is proven in
@@ -80,7 +86,8 @@ beforeEach(() => {
   vi.mocked(isBudgetExhausted).mockResolvedValue({ exhausted: false, spent: 1, budget: 10 } as never)
 })
 
-afterEach(() => {
+afterEach(async () => {
+  await Promise.all(background.splice(0))
   global.fetch = realFetch
 })
 
@@ -142,6 +149,26 @@ describe("gateway proxy — gates before the upstream call", () => {
 })
 
 describe("gateway proxy — forwarding and metering", () => {
+  it("returns and settles exactly once while both evidence writes are stalled", async () => {
+    let unblock!: () => void
+    const hold = new Promise<void>(resolve => { unblock = resolve })
+    dbMock.gatewayReservation.updateMany.mockImplementation(() => hold)
+    global.fetch = vi.fn(async () => Response.json({ usage: { input_tokens: 1, output_tokens: 2 } }))
+    const timeout = AbortSignal.timeout(2000)
+    try {
+      const res = await Promise.race([
+        gateway(req("anthropic", "v1/messages", { runId: RUN_ID }), params("anthropic", "v1/messages")),
+        new Promise<never>((_, reject) => timeout.addEventListener("abort", () => reject(timeout.reason))),
+      ])
+      expect(res.status).toBe(200)
+      expect(background).toHaveLength(2)
+      expect(global.fetch).toHaveBeenCalledTimes(1)
+      expect(resolveGatewayBudget).toHaveBeenCalledTimes(1)
+    } finally {
+      unblock()
+    }
+  })
+
   it("never retries the provider or skips settlement when both timeline writes fail", async () => {
     dbMock.gatewayReservation.updateMany.mockRejectedValue(new Error("unavailable"))
     global.fetch = vi.fn(async () => Response.json({ usage: { input_tokens: 1, output_tokens: 2 } }))

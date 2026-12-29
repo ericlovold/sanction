@@ -7,9 +7,10 @@ import { PrismaClient } from "@/lib/generated/prisma/client"
 import { generateApiKey } from "@/lib/apiKey"
 import { gatewayLatencyProxy } from "./helpers/gatewayLatencyProxy"
 
+const background = vi.hoisted(() => [] as Promise<void>[])
 vi.mock("next/server", async (importOriginal) => {
   const original = await importOriginal<typeof import("next/server")>()
-  return { ...original, after: () => {} }
+  return { ...original, after: (task: () => Promise<void>) => { background.push(task()) } }
 })
 vi.mock("@/lib/thresholds", () => ({ notifyTokenBudgetThreshold: vi.fn() }))
 
@@ -205,6 +206,7 @@ describe.skipIf(!run)("gateway contention with default database deadlines (Postg
     } finally {
       gate.resolve()
       await completed
+      await Promise.all(background.splice(0))
       console.info("gateway contention diagnostics", JSON.stringify({
         roundTripMs, admissionMs: admissionMs && Math.round(admissionMs), totalMs: Math.round(performance.now() - start),
         admissionQueries, totalQueries: proxy.metrics().queries, byVerb: proxy.metrics().byVerb,

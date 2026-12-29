@@ -3,7 +3,7 @@ import type { GatewayCall } from "@/lib/gatewayTimeline"
 function Stage({ at, label }: { at: Date; label: string }) {
   const iso = at.toISOString()
   return (
-    <li className="relative flex flex-wrap items-baseline justify-between gap-x-4 border-l border-[var(--d-line)] pb-2 pl-4 last:border-transparent last:pb-0">
+    <li className="relative flex flex-col items-baseline justify-between gap-x-4 sm:flex-row sm:flex-wrap border-l border-[var(--d-line)] pb-2 pl-4 last:border-transparent last:pb-0">
       <span className="absolute -left-1 top-1.5 size-2 rounded-full bg-current" aria-hidden="true" />
       <span>{label}</span>
       <time className="font-mono text-xs tabular-nums" dateTime={iso}>{iso.slice(0, -1).replace("T", " ")}</time>
@@ -20,7 +20,7 @@ function Call({ call, expand }: { call: GatewayCall; expand: boolean }) {
   return (
     <details open={expand} className="px-5 py-4 text-sm">
       <summary className="cursor-pointer font-semibold">
-        <span className="break-words">{call.provider} · {call.model}</span>
+        <span className="wrap-anywhere">{call.provider} · {call.model}</span>
         <span className="ml-2 font-normal">— {label}</span>
       </summary>
       <p className="mt-1 break-all font-mono text-xs">{denied ? "Decision" : "Call"} {call.id}</p>
@@ -28,7 +28,7 @@ function Call({ call, expand }: { call: GatewayCall; expand: boolean }) {
         <Stage at={call.createdAt} label={denied ? "Budget denied before dispatch" : "Budget reserved"} />
         {call.attemptedAt && <Stage at={call.attemptedAt} label="Dispatch attempted" />}
         {call.responseAt && <Stage at={call.responseAt} label={`Response headers received · HTTP ${call.httpStatus}`} />}
-        {call.failedAt && <Stage at={call.failedAt} label="Connection failed before response headers" />}
+        {call.failedAt && <Stage at={call.failedAt} label="No response headers received" />}
         {accounted && call.settledAt && <Stage at={call.settledAt} label={label} />}
       </ol>
       {!denied && !call.attemptedAt && <p className="pol-hint mt-2">Dispatch timing unavailable for this call.</p>}

@@ -1,3 +1,4 @@
+import { after } from "next/server"
 import { db } from "./db"
 import { logger } from "./log"
 import { isRunId } from "./runId"
@@ -19,20 +20,26 @@ export async function observeGatewayFetch(key: CallKey, send: () => Promise<Resp
       log.warn("Gateway observation unavailable", { reservationId: key.id })
     }
   }
-  // Start the dispatch write alongside fetch. The second write carries the
-  // original timestamp too, so it can stand alone if the first write failed.
-  let attempt: Promise<void> | undefined
-  let response: Response
+  // Start immediately so an in-flight call can show up. Keep the write alive
+  // with Next's request lifecycle without holding up headers or settlement.
+  // The outcome also carries attemptedAt if the first write is lost or late.
+  function track(write: Promise<void>) {
+    try {
+      after(() => write)
+    } catch {
+      log.warn("Gateway observation lifecycle unavailable", { reservationId: key.id })
+    }
+  }
   try {
     const pending = send()
-    attempt = record()
-    response = await pending
+    track(record())
+    const response = await pending
+    track(record({ responseAt: new Date(), httpStatus: response.status }))
+    return response
   } catch (error) {
-    await Promise.all([attempt, record({ failedAt: new Date() })])
+    track(record({ failedAt: new Date() }))
     throw error
   }
-  await Promise.all([attempt, record({ responseAt: new Date(), httpStatus: response.status })])
-  return response
 }
 
 export type GatewayCall = {
