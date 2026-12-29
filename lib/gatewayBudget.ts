@@ -358,6 +358,7 @@ export async function reserveGatewayBudget(agent: GatewayBudgetAgent, input: Gat
       return { ...verdict, decisionId }
     }
     const reservation = await tx.gatewayReservation.create({
+      select: { id: true },
       data: {
         agentId: agent.id,
         walletId: agent.walletId,
@@ -388,6 +389,12 @@ export async function recordTokenUsageUnderBudget(agent: GatewayBudgetAgent, usa
   }, { isolationLevel: "ReadCommitted" })
 }
 
+// Keep accounting independent of optional timeline columns in pre-migration previews.
+const settlementFields = {
+  agentId: true, walletId: true, status: true, observedUsd: true, reservedUsd: true,
+  inputRateUsdPerMillion: true, outputRateUsdPerMillion: true, model: true, provider: true,
+} as const
+
 function observedCost(rates: { inputRateUsdPerMillion: number; outputRateUsdPerMillion: number }, usage: GatewayUsage): number {
   const counts = [usage.tokensIn, usage.tokensOut, usage.cacheWriteTokens ?? 0, usage.cacheReadTokens ?? 0, usage.cacheWrite1hTokens ?? 0]
   if (counts.some((value) => !Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647)) {
@@ -407,9 +414,12 @@ function observedCost(rates: { inputRateUsdPerMillion: number; outputRateUsdPerM
  * double-charge, and unknown/partial usage never releases remaining capacity. */
 export async function resolveGatewayBudget(reservationId: string, usage: GatewayUsage, complete: boolean): Promise<number> {
   const result = await db.$transaction(async (tx) => {
-    const initial = await tx.gatewayReservation.findUniqueOrThrow({ where: { id: reservationId } })
+    const initial = await tx.gatewayReservation.findUniqueOrThrow({ where: { id: reservationId }, select: { agentId: true, walletId: true } })
     await lockBudget(tx, { id: initial.agentId, walletId: initial.walletId })
-    const reservation = await tx.gatewayReservation.findUniqueOrThrow({ where: { id: reservationId, walletId: initial.walletId } })
+    const reservation = await tx.gatewayReservation.findUniqueOrThrow({
+      where: { id: reservationId, walletId: initial.walletId },
+      select: settlementFields,
+    })
     if (reservation.status === "settled") return { cost: reservation.observedUsd }
     if (reservation.status === "released") throw new Error("Cannot settle a released gateway reservation")
     // Provider aliases cannot switch the pricing basis after admission.
@@ -440,6 +450,7 @@ export async function resolveGatewayBudget(reservationId: string, usage: Gateway
       },
     })
     await tx.gatewayReservation.update({
+      select: { id: true },
       where: { id: reservationId, walletId: reservation.walletId },
       data: { observedUsd, status: complete ? "settled" : "uncertain", ...(complete ? { settledAt: now } : {}) },
     })
@@ -457,12 +468,16 @@ export async function resolveGatewayBudget(reservationId: string, usage: Gateway
 /** Only call with affirmative evidence that the provider performed no work. */
 export async function releaseGatewayBudget(reservationId: string): Promise<void> {
   await db.$transaction(async (tx) => {
-    const initial = await tx.gatewayReservation.findUniqueOrThrow({ where: { id: reservationId } })
+    const initial = await tx.gatewayReservation.findUniqueOrThrow({ where: { id: reservationId }, select: { agentId: true, walletId: true } })
     await lockBudget(tx, { id: initial.agentId, walletId: initial.walletId })
-    const reservation = await tx.gatewayReservation.findUniqueOrThrow({ where: { id: reservationId, walletId: initial.walletId } })
+    const reservation = await tx.gatewayReservation.findUniqueOrThrow({
+      where: { id: reservationId, walletId: initial.walletId },
+      select: settlementFields,
+    })
     if (reservation.status === "released" || reservation.status === "settled") return
     if (reservation.status !== "pending" || reservation.observedUsd !== 0) return
     await tx.gatewayReservation.update({
+      select: { id: true },
       where: { id: reservationId, walletId: reservation.walletId },
       data: { status: "released", settledAt: new Date() },
     })

@@ -548,6 +548,11 @@ model GatewayReservation {
   status      String   @default("pending") // pending | uncertain | settled | released
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  // Local observations for tagged calls. Null means no evidence at this stage.
+  attemptedAt DateTime?
+  responseAt  DateTime?
+  httpStatus  Int?
+  failedAt    DateTime?
   settledAt   DateTime?
 
   agent    Agent     @relation(fields: [agentId], references: [id])

@@ -10,6 +10,7 @@ const { dbMock } = vi.hoisted(() => ({
   dbMock: {
     wallet: { findUnique: vi.fn() },
     agent: { findUnique: vi.fn(), update: vi.fn() },
+    gatewayReservation: { updateMany: vi.fn() },
     credentialVault: { findFirst: vi.fn() },
   },
 }))
@@ -75,6 +76,7 @@ beforeEach(() => {
   vi.mocked(releaseGatewayBudget).mockResolvedValue(undefined)
   vi.mocked(recordGatewayBudgetDenial).mockResolvedValue("denial_1")
   dbMock.agent.findUnique.mockResolvedValue(AGENT)
+  dbMock.gatewayReservation.updateMany.mockResolvedValue({ count: 1 })
   vi.mocked(isBudgetExhausted).mockResolvedValue({ exhausted: false, spent: 1, budget: 10 } as never)
 })
 
@@ -140,6 +142,16 @@ describe("gateway proxy — gates before the upstream call", () => {
 })
 
 describe("gateway proxy — forwarding and metering", () => {
+  it("never retries the provider or skips settlement when both timeline writes fail", async () => {
+    dbMock.gatewayReservation.updateMany.mockRejectedValue(new Error("unavailable"))
+    global.fetch = vi.fn(async () => Response.json({ usage: { input_tokens: 1, output_tokens: 2 } }))
+    const res = await gateway(req("anthropic", "v1/messages", { runId: RUN_ID }), params("anthropic", "v1/messages"))
+    expect(res.status).toBe(200)
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(dbMock.gatewayReservation.updateMany).toHaveBeenCalledTimes(2)
+    expect(resolveGatewayBudget).toHaveBeenCalledTimes(1)
+  })
+
   it("forwards to the provider base URL, strips Sanction auth from upstream headers, meters JSON usage", async () => {
     const upstreamBody = JSON.stringify({ id: "msg_1", usage: { input_tokens: 100, output_tokens: 50 }, model: "claude-sonnet-5" })
     const fetchMock = vi.fn(async () => new Response(upstreamBody, { status: 200, headers: { "content-type": "application/json" } }))

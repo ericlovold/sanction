@@ -3,8 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest"
 import AlertReceipt from "@/app/dashboard/spend/alerts/[alertId]/page"
 import RunReceipts from "@/app/dashboard/spend/runs/[agentId]/page"
 
-const { session, findAlert, findAgent, getRuns, getControls, runId } = vi.hoisted(() => ({
-  session: vi.fn(), findAlert: vi.fn(), findAgent: vi.fn(), getRuns: vi.fn(), getControls: vi.fn(),
+const { session, findAlert, findAgent, getRuns, getControls, timeline, runId } = vi.hoisted(() => ({
+  session: vi.fn(), findAlert: vi.fn(), findAgent: vi.fn(), getRuns: vi.fn(), getControls: vi.fn(), timeline: vi.fn(),
   runId: "12345678-1234-4123-8123-123456789abc",
 }))
 vi.mock("@/lib/session", () => ({ getViewWallet: session }))
@@ -17,11 +17,13 @@ vi.mock("@/lib/rls", () => ({
   },
 }))
 vi.mock("@/components/run-controls", () => ({ RunControls: ({ intent }: { intent?: string }) => <div>Manage agent {intent}</div> }))
+vi.mock("@/lib/gatewayTimeline", () => ({ getGatewayTimeline: timeline }))
 vi.mock("@/lib/gatewayRuns", () => ({ getGatewayRuns: getRuns }))
 
 beforeEach(() => {
   vi.clearAllMocks()
   getControls.mockResolvedValue([])
+  timeline.mockResolvedValue({ calls: [], hasMore: false })
   session.mockResolvedValue({ id: "w", name: "Team", isSession: true, role: "admin" })
   findAgent.mockResolvedValue({ name: "Indexer", walletId: "w", wallet: { name: "Team" } })
   findAlert.mockResolvedValue({ subjectKey: "a", evidence: { runId, agentName: "Original", count: 3 } })
@@ -65,6 +67,7 @@ it("never silently substitutes the latest run for stale or ambiguous links", asy
     expect(html).toContain("Run unavailable")
     expect(html).toContain("This run wasn’t found for this agent")
     expect(html).not.toContain("Run ID")
+    expect(timeline).not.toHaveBeenCalled()
   }
 })
 
@@ -171,4 +174,25 @@ it("still renders a preview receipt before the control table is deployed", async
   } finally {
     vi.unstubAllEnvs()
   }
+})
+
+it("shows evidence for the selected run, including the difference between a response and settlement", async () => {
+  const at = new Date("2026-12-29T10:04:03.101Z")
+  const base = { createdAt: at, provider: "anthropic", model: "test" }
+  timeline.mockResolvedValueOnce({ hasMore: true, calls: [
+    { ...base, id: "refused", status: "denied" },
+    { ...base, id: "lost", status: "pending", attemptedAt: at, failedAt: at },
+    { ...base, id: "partial", status: "uncertain", attemptedAt: at, responseAt: at, httpStatus: 200 },
+    { ...base, id: "legacy", status: "settled", settledAt: at },
+  ] })
+  const html = await renderAlert("pause")
+  expect(timeline).toHaveBeenCalledWith("w", "a", runId)
+  expect(html).toContain("Latest 4 calls and decisions")
+  expect(html).toContain("Budget denied before dispatch")
+  expect(html).toContain("Its outcome is unknown")
+  expect(html).toContain("Response headers received")
+  expect(html).toContain("Final usage is unconfirmed")
+  expect(html).toContain("Dispatch timing unavailable")
+  expect(html.match(/Dispatch attempted/g)).toHaveLength(2)
+  expect(html).toContain('href="/dashboard/spend/runs/a?run=run-2"')
 })
