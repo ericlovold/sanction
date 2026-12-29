@@ -4,8 +4,8 @@
  * `withTenant(walletId, fn)` opens a transaction, sets the transaction-local
  * `app.wallet_ids` GUC that the RLS policies key on, then runs `fn` against the
  * scoped transaction client. Any query `fn` makes against an RLS-protected table
- * (CredentialVault, AgentClearance, SlackInstall, ExecutionToken, and
- * CredentialInjection) can ONLY see or write rows for
+ * (CredentialVault, AgentClearance, SlackInstall, ExecutionToken,
+ * CredentialInjection, and AgentControlReceipt) can ONLY see or write rows for
  * `walletId`, even if the query forgets its `where` clause. This is the
  * DB-level backstop beneath the app-layer `walletId` filtering.
  *

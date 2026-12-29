@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache"
 import { db } from "@/lib/db"
 import { withTenant } from "@/lib/rls"
 import { generateApiKey, generateManagementKey } from "@/lib/apiKey"
-import { requireSessionRole, setSession } from "@/lib/session"
+import { hasRole } from "@/lib/roles"
+import { recordAgentControl } from "@/lib/agentControl"
+import { getSessionMember, requireSessionRole, setSession } from "@/lib/session"
 import { revokeActiveExecutionTokens } from "@/lib/executionTokens"
 import { originalModelLimit, limitConflict } from "@/lib/modelLimit"
 import { parseEndOfDay } from "@/lib/dateInput"
@@ -83,15 +85,21 @@ export async function resetManagementKeyAction(_prev: MgmtKeyState, _form: FormD
 // shaped (reads agent_id + active from the form) so it binds directly to a form.
 export async function setAgentActiveAction(form: FormData): Promise<void> {
   const agentId = String(form.get("agent_id") ?? "")
-  const active = String(form.get("active") ?? "") === "true"
-  const owned = await ownedAgent(agentId)
-  // A wallet switch in another tab must invalidate a form from the old wallet.
-  if (!owned || form.get("wallet_id") !== owned.wallet.id) return
-  await withTenant(owned.wallet.id, async (tx) => {
-    const res = await tx.agent.updateMany({ where: { id: agentId, walletId: owned.wallet.id }, data: { isActive: active } })
+  const value = form.get("active")
+  if (!agentId || (value !== "true" && value !== "false")) return
+  const active = value === "true"
+  const member = await getSessionMember()
+  if (!member || !hasRole(member.role, "admin") || form.get("wallet_id") !== member.wallet.id) return
+  const { wallet, actor } = member
+  await withTenant(wallet.id, async (tx) => {
+    const res = await tx.agent.updateMany({ where: { id: agentId, walletId: wallet.id }, data: { isActive: active } })
     if (res.count !== 1) return
-    if (!active) await revokeActiveExecutionTokens({ agentId }, tx)
+    await recordAgentControl(tx, wallet.id, agentId, active, actor.type === "user"
+      ? { source: "dashboard_user", actorUserId: actor.userId }
+      : { source: "dashboard_key" })
   })
+  revalidatePath("/dashboard/spend/runs/[agentId]", "page")
+  revalidatePath("/dashboard/spend/alerts/[alertId]", "page")
   revalidatePath("/dashboard/agents")
   revalidatePath("/dashboard/team")
 }
