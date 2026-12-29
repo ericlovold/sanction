@@ -4,7 +4,7 @@ import { db } from "@/lib/db"
 import { generateApiKey } from "@/lib/apiKey"
 import { authenticateOwner } from "@/lib/ownerAuth"
 import { withTenant } from "@/lib/rls"
-import { revokeActiveExecutionTokens } from "@/lib/executionTokens"
+import { recordAgentControl } from "@/lib/agentControl"
 import { readScope, scopedWalletIds } from "@/lib/apiScope"
 
 const schema = z.object({
@@ -136,7 +136,9 @@ export async function PATCH(req: NextRequest) {
   const updated = await withTenant(wallet_id, async (tx) => {
     const res = await tx.agent.updateMany({ where: { id: agent_id, walletId: wallet_id }, data })
     if (res.count !== 1) return null
-    if (overrides.active === false) await revokeActiveExecutionTokens({ agentId: agent_id }, tx)
+    if (overrides.active !== undefined) {
+      await recordAgentControl(tx, wallet_id, agent_id, overrides.active, { source: "api_key" })
+    }
     return tx.agent.findUnique({ where: { id: agent_id } })
   })
   if (!updated) {

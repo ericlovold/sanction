@@ -3,7 +3,7 @@ import { Client } from "pg"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { db } from "@/lib/db"
-import { generateApiKey } from "@/lib/apiKey"
+import { generateApiKey, generateManagementKey } from "@/lib/apiKey"
 import { reserveGatewayBudget, resolveGatewayBudget, releaseGatewayBudget, GATEWAY_HOLD_LIFETIME_MS } from "@/lib/gatewayBudget"
 
 vi.mock("next/server", async (importOriginal) => {
@@ -793,6 +793,65 @@ describe.skipIf(!run)("gateway reservations (Postgres)", () => {
     expect(results.filter((response) => response.status === 402)).toHaveLength(5)
     expect(await logs(children.map((child) => child.id))).toHaveLength(5)
     expect((await reservations(children.map((child) => child.id))).every((row) => row.status === "settled")).toBe(true)
+  }, 15_000)
+
+  it("settles a dispatched call while paused and blocks new calls until the owner resumes the seat", async () => {
+    const { PATCH } = await import("@/app/api/v1/agents/route")
+    const wallet = await makeWallet()
+    const owner = generateManagementKey()
+    await db.wallet.update({
+      where: { id: wallet.id },
+      data: { mgmtKeyHash: owner.hash, mgmtKeyPrefix: owner.prefix },
+    })
+    const setActive = async (active: boolean) => {
+      const response = await PATCH(new NextRequest("https://test.local/api/v1/agents", {
+        method: "PATCH",
+        headers: { "content-type": "application/json", "x-mgmt-key": owner.raw },
+        body: JSON.stringify({ wallet_id: wallet.id, agent_id: wallet.agent.id, active }),
+      }))
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ id: wallet.agent.id, active })
+    }
+
+    let unblock!: () => void
+    const gate = new Promise<void>((resolve) => { unblock = resolve })
+    const reply = () => Response.json({ model: gatewayBody.model, usage: { input_tokens: 100, output_tokens: 20 } })
+    // Only the first fetch waits, so an unexpected second dispatch fails immediately.
+    const provider = vi.fn(async () => reply()).mockImplementationOnce(async () => {
+      await gate
+      return reply()
+    })
+    vi.stubGlobal("fetch", provider)
+    const first = observe(gatewayRequest(wallet))
+    let reservationId: string
+    try {
+      await waitUntil(async () => provider.mock.calls.length === 1, [first])
+      const pending = await reservations([wallet.id])
+      expect(pending).toEqual([expect.objectContaining({ agentId: wallet.agent.id, status: "pending" })])
+      reservationId = pending[0].id
+
+      await setActive(false)
+      expect((await gatewayRequest(wallet)).status).toBe(401)
+      expect(provider).toHaveBeenCalledTimes(1)
+      expect(await reservations([wallet.id])).toEqual(pending)
+      expect(await logs([wallet.id])).toHaveLength(0)
+    } finally {
+      unblock()
+      await Promise.allSettled([first.promise])
+    }
+
+    expect((await first.promise).status).toBe(200)
+    expect(await reservations([wallet.id])).toEqual([
+      expect.objectContaining({ id: reservationId, status: "settled" }),
+    ])
+    expect(await logs([wallet.id])).toEqual([
+      expect.objectContaining({ gatewayReservationId: reservationId, tokensIn: 100, tokensOut: 20 }),
+    ])
+
+    await setActive(true)
+    expect((await gatewayRequest(wallet)).status).toBe(200)
+    expect(provider).toHaveBeenCalledTimes(2)
+    expect(await logs([wallet.id])).toHaveLength(2)
   }, 15_000)
 
   it("retains the full committed hold after a provider network failure", async () => {

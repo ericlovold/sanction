@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { recentAgentControls } from "@/lib/agentControl"
 import type { WalletRole } from "@/lib/roles"
 import { getGatewayRuns, type GatewayRun } from "@/lib/gatewayRuns"
 import { hasRole } from "@/lib/roles"
@@ -60,6 +61,42 @@ function Receipt({ run, comparison, previous }: { run: GatewayRun; comparison?: 
   )
 }
 
+function ControlHistory({ events }: { events: Awaited<ReturnType<typeof recentAgentControls>> }) {
+  if (!events.length) return null
+  const rows = events.map(event => {
+    const time = event.recordedAt.toISOString()
+    const by = event.actorUserId ? `Dashboard user ${event.actorUserId}`
+      : event.source === "api_key" ? "API · management key" : "Dashboard · management key"
+    return (
+      <li key={event.id} className="sp-brk-row flex-wrap">
+        <div className="min-w-0">
+          <strong>{event.active ? "Resume applied" : "Pause applied"}</strong>
+          {!event.active && <span> · {event.tokensRevoked} execution {event.tokensRevoked === 1 ? "token" : "tokens"} revoked</span>}
+          <p className="sp-brk-sub break-all">{by}</p>
+          <code className="break-all text-xs">Receipt {event.id}</code>
+        </div>
+        <time dateTime={time} className="text-sm tabular-nums">{time.replace("T", " ").replace("Z", " UTC")}</time>
+      </li>
+    )
+  })
+  return (
+    <section className="home-section">
+      <h2 className="home-h2 mb-3">Agent pause and resume history</h2>
+      <p className="pol-hint mb-3">
+        These commands apply to all runs. A pause blocks new gateway calls.
+        Calls already admitted can still finish.
+      </p>
+      <ol className="g-panel">{rows[0]}</ol>
+      {rows.length > 1 && (
+        <details className="mt-3 text-sm">
+          <summary className="cursor-pointer font-semibold">Earlier commands · {rows.length - 1} shown</summary>
+          <ol className="g-panel mt-2">{rows.slice(1)}</ol>
+        </details>
+      )}
+    </section>
+  )
+}
+
 export async function renderRunReceipts({
   walletId, walletName, agentId, agentName, agent, requested, view, intent,
 }: {
@@ -79,6 +116,8 @@ export async function renderRunReceipts({
   const previous = history.find(comparable)
   const baseline = selected && runBaseline(selected, history)
   const manage = view.id === walletId && hasRole(view.role, "admin")
+  const events = agent && manage && (selected || requested === undefined)
+    ? await recentAgentControls(walletId, agentId) : []
   const controls = agent && manage ? (
     <RunControls key={`${walletId}:${agentId}:${intent ?? ""}`} walletId={walletId} agentId={agentId} agentName={agent.name}
       dailyTokenBudgetUsd={agent.dailyTokenBudgetUsd} isActive={agent.isActive} intent={intent} />
@@ -122,6 +161,7 @@ export async function renderRunReceipts({
             </p>
           </section>
           {!intent && controls}
+          <ControlHistory events={events} />
           {history.length > 0 && (
             <section className="home-section">
               <h2 className="home-h2 mb-3">Earlier runs {hasMore && requested === undefined && <span>Showing the latest {runs.length} runs in total</span>}</h2>
@@ -138,10 +178,13 @@ export async function renderRunReceipts({
           </p>
         </section>
       ) : (
-        <section className="g-panel sp-review">
-          <h2 className="home-h2">No tagged gateway runs yet</h2>
-          <p className="pol-hint">Set <code>x-sanction-run-id</code> to a new lowercase UUIDv4 for each job. Reuse it across that job’s gateway calls. Untagged usage stays in Spend.</p>
-        </section>
+        <>
+          <section className="g-panel sp-review">
+            <h2 className="home-h2">No tagged gateway runs yet</h2>
+            <p className="pol-hint">Set <code>x-sanction-run-id</code> to a new lowercase UUIDv4 for each job. Reuse it across that job’s gateway calls. Untagged usage stays in Spend.</p>
+          </section>
+          <ControlHistory events={events} />
+        </>
       )}
     </div>
   )

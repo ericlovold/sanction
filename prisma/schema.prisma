@@ -84,6 +84,7 @@ model Wallet {
   frozenReason String?
 
   agents           Agent[]
+  controlReceipts  AgentControlReceipt[]
   gatewayReservations GatewayReservation[]
   policy           Policy?
   credentials      CredentialVault[]
@@ -317,6 +318,24 @@ model SlackInstall {
 
   @@unique([walletId, teamId])
   @@index([walletId])
+}
+
+// One successful explicit control command, including repeats. Retain the
+// original wallet and agent IDs when an agent moves. Never expose the sequence.
+model AgentControlReceipt {
+  id             String   @id @default(cuid())
+  walletId       String
+  agentId        String
+  ordinal        BigInt   @default(autoincrement())
+  recordedAt     DateTime @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)"))
+  active         Boolean
+  source         String
+  actorUserId    String?
+  tokensRevoked  Int
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, agentId, ordinal])
 }
 
 model Agent {

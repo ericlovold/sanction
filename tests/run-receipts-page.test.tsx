@@ -3,8 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest"
 import AlertReceipt from "@/app/dashboard/spend/alerts/[alertId]/page"
 import RunReceipts from "@/app/dashboard/spend/runs/[agentId]/page"
 
-const { session, findAlert, findAgent, getRuns, runId } = vi.hoisted(() => ({
-  session: vi.fn(), findAlert: vi.fn(), findAgent: vi.fn(), getRuns: vi.fn(),
+const { session, findAlert, findAgent, getRuns, getControls, runId } = vi.hoisted(() => ({
+  session: vi.fn(), findAlert: vi.fn(), findAgent: vi.fn(), getRuns: vi.fn(), getControls: vi.fn(),
   runId: "12345678-1234-4123-8123-123456789abc",
 }))
 vi.mock("@/lib/session", () => ({ getViewWallet: session }))
@@ -13,7 +13,7 @@ vi.mock("@/lib/db", () => ({ db: { agent: { findFirst: findAgent } } }))
 vi.mock("@/lib/rls", () => ({
   withTenant: (id: string, fn: (tx: unknown) => unknown) => {
     expect(id).toBe("w")
-    return fn({ usageAlert: { findFirst: findAlert } })
+    return fn({ $queryRaw: async () => [{ ready: false }], agentControlReceipt: { findMany: getControls }, usageAlert: { findFirst: findAlert } })
   },
 }))
 vi.mock("@/components/run-controls", () => ({ RunControls: ({ intent }: { intent?: string }) => <div>Manage agent {intent}</div> }))
@@ -21,6 +21,7 @@ vi.mock("@/lib/gatewayRuns", () => ({ getGatewayRuns: getRuns }))
 
 beforeEach(() => {
   vi.clearAllMocks()
+  getControls.mockResolvedValue([])
   session.mockResolvedValue({ id: "w", name: "Team", isSession: true, role: "admin" })
   findAgent.mockResolvedValue({ name: "Indexer", walletId: "w", wallet: { name: "Team" } })
   findAlert.mockResolvedValue({ subjectKey: "a", evidence: { runId, agentName: "Original", count: 3 } })
@@ -118,6 +119,7 @@ it("keeps latest and selected receipts read-only for viewers", async () => {
     const html = await render(requested)
     expect(html).toContain("Run ID " + (requested ?? "run-0"))
     expect(html).not.toContain("Manage agent")
+    expect(getControls).not.toHaveBeenCalled()
   }
 })
 
@@ -132,5 +134,41 @@ it("does not select a form for ambiguous or unknown Slack links", async () => {
   for (const action of [["pause", "budget"], "resume"]) {
     const html = await renderAlert(action)
     expect(html.indexOf("Manage agent")).toBeGreaterThan(html.indexOf("Selected run"))
+  }
+})
+
+it("keeps pause history agent-wide on the Slack alert and on agents without tagged runs", async () => {
+  const recordedAt = new Date("2026-12-10T10:21:00.042Z")
+  getControls.mockResolvedValue([
+    { id: "r2", recordedAt, active: true, actorUserId: "user-2", source: "dashboard_user", tokensRevoked: 0 },
+    { id: "r1", recordedAt, active: false, source: "api_key", tokensRevoked: 1 },
+  ])
+  const html = await renderAlert("pause")
+  expect(getControls).toHaveBeenCalledWith(expect.objectContaining({
+    where: { walletId: "w", agentId: "a" }, orderBy: { ordinal: "desc" }, take: 10,
+  }))
+  expect(html).toContain("Dashboard user user-2")
+  expect(html).toContain("API · management key")
+  expect(html).toContain("1 execution token revoked")
+  expect(html).toContain("2026-12-10 10:21:00.042 UTC")
+  expect(html).toContain("Calls already admitted can still finish")
+  expect(html.indexOf("Resume applied")).toBeLessThan(html.indexOf("Pause applied"))
+  getRuns.mockResolvedValueOnce({ runs: [], hasMore: false })
+  expect(await render()).toContain("Receipt r1")
+})
+
+it("does not load another wallet's control history from a parent view", async () => {
+  findAgent.mockResolvedValueOnce({ name: "Seat", walletId: "child", wallet: { name: "Child" } })
+  await render()
+  expect(getControls).not.toHaveBeenCalled()
+})
+
+it("still renders a preview receipt before the control table is deployed", async () => {
+  vi.stubEnv("VERCEL_ENV", "preview")
+  try {
+    expect(await render()).toContain("Latest run")
+    expect(getControls).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllEnvs()
   }
 })

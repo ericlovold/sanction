@@ -69,6 +69,25 @@ For rollback, disable the run-spikes schedule and retain the
 displace connector alerts. Keep the alert receipt route or let it return
 404. Never redirect an old alert to the latest run.
 
+### Investigate a charge after a pause
+
+Open **Agents → Run receipts** for the agent in its own wallet. Owners and
+admins can see up to ten recent pause and resume commands across all runs.
+The first row is newest. Expand **Earlier commands** for prior receipts.
+A dashboard user ID identifies the signed-in account. For a management key,
+the receipt identifies only the dashboard or API channel.
+
+Each timestamp is the database time when Sanction recorded the command
+inside the transaction. The change becomes visible at commit. Repeating a
+pause records another command. The count covers execution tokens marked
+revoked by that command. Resuming leaves those tokens revoked.
+
+A new gateway call after a committed pause fails while the agent is off.
+A previously admitted call can still settle. A later charge alone cannot
+tell you when a provider accepted work. The history covers explicit dashboard
+and API commands since recording began. Automatic expiry and wallet freezes
+are separate controls.
+
 ## Anthropic (Python SDK)
 
 ```python
