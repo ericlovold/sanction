@@ -52,11 +52,18 @@ interval would require a separate change to enforcement semantics.
 
 ## 3. Attach provider evidence
 
-Start with a synthetic adapter. Preserve an external reference, source time,
-observation time and source identity for each acknowledgement. Distinguish
-acceptance, cancellation, completion and failure. Reject conflicting duplicate
-IDs and prevent cross-wallet matches. A local timeout leaves the provider
-outcome open. Review the trust boundary before accepting live callbacks.
+The internal `synthetic-v1` adapter binds a UUID reference to a single
+attempted synthetic reservation within a wallet, agent and run. Each report
+records acceptance, cancellation, completion or failure with its own UUID,
+UTC source time and database observation time. Replays preserve the original
+observation. Reusing an event ID within a wallet and source for a different
+reference, time or outcome fails. A local timeout leaves the provider
+outcome open. Reports never change the hold, settlement or execution state.
+
+The migration adds two tables with insert and read policies. Deleting the
+parent reservation also deletes its fixture evidence. Real gateway calls
+skip both tables. Before any live ingestion, review source authentication,
+provider-account ownership, trusted reference capture and replay handling.
 
 ## 4. Reconstruct an incident
 

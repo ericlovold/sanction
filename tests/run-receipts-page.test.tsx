@@ -196,3 +196,29 @@ it("shows evidence for the selected run, including the difference between a resp
   expect(html.match(/Dispatch attempted/g)).toHaveLength(2)
   expect(html).toContain('href="/dashboard/spend/runs/a?run=run-2"')
 })
+
+it.each([
+  [["accepted"], false, "Acceptance alone leaves the final result unknown."],
+  [["completed", "cancelled"], false, "Conflicting outcomes."],
+  [["failed"], true, "Earlier reports are hidden."],
+  [["completed", "accepted"], false, ""],
+] as const)("labels synthetic reports independently of a timeout for %j", async (kinds, moreReports, note) => {
+  const at = new Date("2026-12-29T10:04:03.101Z")
+  timeline.mockResolvedValueOnce({ hasMore: false, calls: [{
+    createdAt: at, provider: "synthetic", model: "test", id: "lost", status: "pending", attemptedAt: at, failedAt: at,
+    moreReports, acknowledgements: kinds.map(kind => ({
+      source: "synthetic-v1", kind, externalRef: "external-1", eventId: "report-" + kind,
+      observedAt: at, sourceAt: new Date("2026-12-29T10:04:04.101Z"),
+    })),
+  }] })
+  const html = await renderAlert("pause")
+  expect(html).toContain("Provider reports · Synthetic test")
+  expect(html).toContain("synthetic-v1 · Reference external-1")
+  expect(html).toContain("No response headers received")
+  expect(html).not.toContain("Its outcome is unknown")
+  expect(html).toContain("Provider time")
+  expect(html).toContain("Observed by Sanction")
+  for (const kind of kinds) expect(html).toContain("report-" + kind)
+  if (note) expect(html).toContain(note)
+  else expect(html).not.toContain("final result")
+})

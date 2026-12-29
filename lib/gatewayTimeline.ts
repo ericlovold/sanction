@@ -1,5 +1,6 @@
 import { after } from "next/server"
 import { db } from "./db"
+import { syntheticEvidence, type Acknowledgement } from "./providerAcknowledgements"
 import { logger } from "./log"
 import { isRunId } from "./runId"
 
@@ -53,6 +54,8 @@ export type GatewayCall = {
   httpStatus: number | null
   failedAt: Date | null
   settledAt: Date | null
+  acknowledgements?: Acknowledgement[]
+  moreReports?: boolean
 }
 
 const pageSize = 20
@@ -81,5 +84,11 @@ export async function getGatewayTimeline(walletId: string, agentId: string, runI
     ORDER BY "createdAt" DESC, id DESC
     LIMIT ${pageSize + 1}
   `
-  return { calls: rows.slice(0, pageSize), hasMore: rows.length > pageSize }
+  const calls = rows.slice(0, pageSize)
+  const fixtures = calls.filter(c => c.provider === "synthetic" && c.attemptedAt && c.status !== "denied")
+  if (fixtures.length) {
+    const reports = await syntheticEvidence(walletId, agentId, runId, fixtures.map(c => c.id))
+    for (const call of fixtures) Object.assign(call, reports.get(call.id))
+  }
+  return { calls, hasMore: rows.length > pageSize }
 }
