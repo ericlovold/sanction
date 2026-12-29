@@ -1,4 +1,6 @@
 import Link from "next/link"
+import { getGatewayTimeline } from "@/lib/gatewayTimeline"
+import { ExecutionTimeline } from "./ExecutionTimeline"
 import { recentAgentControls } from "@/lib/agentControl"
 import type { WalletRole } from "@/lib/roles"
 import { getGatewayRuns, type GatewayRun } from "@/lib/gatewayRuns"
@@ -37,7 +39,7 @@ function ModelCosts({ run, previous }: { run: GatewayRun; previous?: GatewayRun 
   )
 }
 
-function Receipt({ run, comparison, previous }: { run: GatewayRun; comparison?: string; previous?: GatewayRun }) {
+function Receipt({ run, comparison, previous, href }: { run: GatewayRun; comparison?: string; previous?: GatewayRun; href?: string }) {
   return (
     <li className="sp-brk-row flex-wrap">
       <div className="sp-brk-main" style={{ minWidth: "min(100%, 300px)" }}>
@@ -51,6 +53,7 @@ function Receipt({ run, comparison, previous }: { run: GatewayRun; comparison?: 
         {run.denied > 0 && <strong>{run.denied} budget {run.denied === 1 ? "denial" : "denials"}</strong>}
         {comparison && <p className="my-2">{comparison}</p>}
         <code className="break-all text-xs">Run ID {run.runId}</code>
+        {href && <Link prefetch={false} className="home-link mt-2 block" href={href}>View timeline</Link>}
       </div>
       <div className="sp-brk-amt max-sm:order-first">
         {runCost(run.costUsd)}
@@ -116,8 +119,10 @@ export async function renderRunReceipts({
   const previous = history.find(comparable)
   const baseline = selected && runBaseline(selected, history)
   const manage = view.id === walletId && hasRole(view.role, "admin")
-  const events = agent && manage && (selected || requested === undefined)
-    ? await recentAgentControls(walletId, agentId) : []
+  const [events, timeline] = await Promise.all([
+    agent && manage && (selected || requested === undefined) ? recentAgentControls(walletId, agentId) : [],
+    selected ? getGatewayTimeline(walletId, agentId, selected.runId) : null,
+  ])
   const controls = agent && manage ? (
     <RunControls key={`${walletId}:${agentId}:${intent ?? ""}`} walletId={walletId} agentId={agentId} agentName={agent.name}
       dailyTokenBudgetUsd={agent.dailyTokenBudgetUsd} isActive={agent.isActive} intent={intent} />
@@ -161,11 +166,16 @@ export async function renderRunReceipts({
             </p>
           </section>
           {!intent && controls}
+          {timeline && <ExecutionTimeline {...timeline} />}
           <ControlHistory events={events} />
           {history.length > 0 && (
             <section className="home-section">
               <h2 className="home-h2 mb-3">Earlier runs {hasMore && requested === undefined && <span>Showing the latest {runs.length} runs in total</span>}</h2>
-              <ul className="g-panel">{history.map(run => <Receipt key={run.runId} run={run} />)}</ul>
+              <ul className="g-panel">{history.map(run => (
+                <Receipt key={run.runId} run={run} href={agent
+                  ? `/dashboard/spend/runs/${encodeURIComponent(agentId)}?run=${encodeURIComponent(run.runId)}`
+                  : undefined} />
+              ))}</ul>
             </section>
           )}
         </>

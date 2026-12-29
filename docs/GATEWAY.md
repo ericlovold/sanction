@@ -88,6 +88,30 @@ tell you when a provider accepted work. The history covers explicit dashboard
 and API commands since recording began. Automatic expiry and wallet freezes
 are separate controls.
 
+### Read the execution timeline
+
+On a tagged run, expand a call to see what the gateway observed. The view
+shows the newest 20 calls and budget decisions, ordered by reservation or
+decision time. Each reservation ID identifies one call. **View timeline**
+opens an earlier run. The totals above cover the entire run.
+
+- **Budget reserved** records admission. A call admitted before a pause
+  can still reach the provider afterward.
+- **Dispatch attempted** marks the local fetch attempt. A lost connection
+  leaves provider acceptance unknown. **Response headers received** records
+  HTTP status, even if a stream later breaks.
+- **Usage settled** records final metering. **Hold released** means the
+  gateway released capacity after a qualifying rejection. A budget denial
+  has its own decision ID and stops before dispatch.
+- If authentication fails, Sanction ignores the supplied run ID. For
+  example, an attempted call with an already paused key leaves no run event.
+
+The gateway samples UTC times on its host. Pause receipts sample the database
+clock. Near-simultaneous timestamps alone cannot establish causal order.
+Dispatch and response writes run in the background. Refresh to see late
+evidence. Older or interrupted calls may have missing stages. The timeline
+records no request bodies, response bodies, credentials or header values.
+
 ## Anthropic (Python SDK)
 
 ```python

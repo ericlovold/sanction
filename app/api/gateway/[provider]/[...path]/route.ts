@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { frozenNote, walletFreezeState } from "@/lib/freeze"
+import { observeGatewayFetch } from "@/lib/gatewayTimeline"
 import { isRunId } from "@/lib/runId"
 import { hashApiKey } from "@/lib/apiKey"
 import { GATEWAY_PROVIDERS, isBudgetExhausted, isMeteredPath, makeStreamMeter, forceStreamUsage, isUnmeteredBackgroundRequest, hasCompleteGeminiUsage } from "@/lib/gateway"
@@ -350,7 +351,10 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ provider: strin
 
   let upstream: Response
   try {
-    upstream = await fetch(url, { method, headers: outHeaders, body, redirect: "error" })
+    const send = () => fetch(url, { method, headers: outHeaders, body, redirect: "error" })
+    upstream = reservationId && runId
+      ? await observeGatewayFetch({ id: reservationId, walletId: agent.walletId, agentId: agent.id, runId }, send)
+      : await send()
   } catch {
     return NextResponse.json({ error: "Upstream provider unreachable" }, { status: 502, headers: noStore })
   }

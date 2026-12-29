@@ -7,9 +7,10 @@ import { PrismaClient } from "@/lib/generated/prisma/client"
 import { generateApiKey } from "@/lib/apiKey"
 import { gatewayLatencyProxy } from "./helpers/gatewayLatencyProxy"
 
+const background = vi.hoisted(() => [] as Promise<void>[])
 vi.mock("next/server", async (importOriginal) => {
   const original = await importOriginal<typeof import("next/server")>()
-  return { ...original, after: () => {} }
+  return { ...original, after: (task: () => Promise<void>) => { background.push(task()) } }
 })
 vi.mock("@/lib/thresholds", () => ({ notifyTokenBudgetThreshold: vi.fn() }))
 
@@ -163,7 +164,7 @@ describe.skipIf(!run)("gateway contention with default database deadlines (Postg
     const calls = Array.from({ length: 10 }, (_, index) => post(new NextRequest("https://test.local/api/gateway/anthropic/v1/messages", {
       method: "POST",
       headers: {
-        "content-type": "application/json", "x-sanction-key": siblings[index % 2].key,
+        "content-type": "application/json", "x-sanction-key": siblings[index % 2].key, "x-sanction-run-id": randomUUID(),
         "x-api-key": "invalid-provider-key-for-local-test", "x-contention-index": String(index),
       },
       body: requestBody,
@@ -205,6 +206,7 @@ describe.skipIf(!run)("gateway contention with default database deadlines (Postg
     } finally {
       gate.resolve()
       await completed
+      await Promise.all(background.splice(0))
       console.info("gateway contention diagnostics", JSON.stringify({
         roundTripMs, admissionMs: admissionMs && Math.round(admissionMs), totalMs: Math.round(performance.now() - start),
         admissionQueries, totalQueries: proxy.metrics().queries, byVerb: proxy.metrics().byVerb,
@@ -218,6 +220,8 @@ describe.skipIf(!run)("gateway contention with default database deadlines (Postg
     expect(transactionOptions.every((options) => options.timeout === undefined && options.maxWait === undefined)).toBe(true)
     expect(settledResponses.map((response) => response.status).sort()).toEqual([200, 200, 200, 401, 401, 402, 402, 402, 402, 402])
     const resolved = await fixtureDb.gatewayReservation.findMany({ where: { walletId: { in: walletIds } } })
+    expect(resolved.every(row => row.attemptedAt && row.responseAt && !row.failedAt)).toBe(true)
+    expect(resolved.map(row => row.httpStatus).sort()).toEqual([200, 200, 200, 401, 401])
     expect(resolved.filter((row) => row.status === "settled" && row.observedUsd === 1)).toHaveLength(3)
     expect(resolved.filter((row) => row.status === "released" && row.observedUsd === 0)).toHaveLength(2)
     const logs = await fixtureDb.tokenLog.findMany({ where: { agent: { walletId: { in: walletIds } } } })

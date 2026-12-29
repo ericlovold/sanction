@@ -6,9 +6,10 @@ import { db } from "@/lib/db"
 import { generateApiKey, generateManagementKey } from "@/lib/apiKey"
 import { reserveGatewayBudget, resolveGatewayBudget, releaseGatewayBudget, GATEWAY_HOLD_LIFETIME_MS } from "@/lib/gatewayBudget"
 
+const background = vi.hoisted(() => [] as Promise<void>[])
 vi.mock("next/server", async (importOriginal) => {
   const original = await importOriginal<typeof import("next/server")>()
-  return { ...original, after: () => {} }
+  return { ...original, after: (task: () => Promise<void>) => { background.push(task()) } }
 })
 vi.mock("@/lib/thresholds", () => ({ notifyTokenBudgetThreshold: vi.fn() }))
 
@@ -83,9 +84,9 @@ async function logTokens(wallet: TestWallet, cost = 1) {
 
 const gatewayBody = { model: "claude-sonnet-5", max_tokens: 1000, messages: [{ role: "user", content: "hi" }] }
 
-async function gatewayRequest(wallet: TestWallet, stream = false, runId?: string) {
+async function gatewayRequest(wallet: Pick<TestWallet, "key">, stream = false, runId?: string) {
   const { POST } = await import("@/app/api/gateway/[provider]/[...path]/route")
-  return POST(new NextRequest("https://test.local/api/gateway/anthropic/v1/messages", {
+  const response = await POST(new NextRequest("https://test.local/api/gateway/anthropic/v1/messages", {
     method: "POST",
     headers: {
       "content-type": "application/json", "x-sanction-key": wallet.key,
@@ -94,6 +95,8 @@ async function gatewayRequest(wallet: TestWallet, stream = false, runId?: string
     },
     body: JSON.stringify({ ...gatewayBody, ...(stream ? { stream: true } : {}) }),
   }), { params: Promise.resolve({ provider: "anthropic", path: ["v1", "messages"] }) })
+  await Promise.all(background.splice(0))
+  return response
 }
 
 async function gatewayReservationSize(stream = false) {
@@ -172,6 +175,7 @@ describe.skipIf(!run)("gateway reservations (Postgres)", () => {
 
   it("attributes a metered call and a subsequent budget refusal to the same run", async () => {
     const { GET } = await import("@/app/api/v1/gateway/runs/[runId]/route")
+    const { getGatewayTimeline } = await import("@/lib/gatewayTimeline")
     const wallet = await makeWallet()
     const runId = randomUUID()
     const provider = vi.fn(async () => Response.json({
@@ -179,8 +183,9 @@ describe.skipIf(!run)("gateway reservations (Postgres)", () => {
     }))
     vi.stubGlobal("fetch", provider)
     expect((await gatewayRequest(wallet, false, runId)).status).toBe(200)
-    await db.agent.update({ where: { id: wallet.agent.id }, data: { dailyTokenBudgetUsd: 0 } })
-    expect((await gatewayRequest(wallet, false, runId)).status).toBe(402)
+    await db.agent.update({ where: { id: wallet.agent.id, walletId: wallet.id }, data: { dailyTokenBudgetUsd: 0 } })
+    const refused = await gatewayRequest(wallet, false, runId)
+    expect(refused.status).toBe(402)
     expect(provider).toHaveBeenCalledTimes(1)
     const receipt = await GET(new NextRequest(`https://test.local/api/v1/gateway/runs/${runId}`, {
       headers: { "x-api-key": wallet.key },
@@ -189,6 +194,66 @@ describe.skipIf(!run)("gateway reservations (Postgres)", () => {
     expect(log.costUsd).toBeGreaterThan(0)
     expect(await receipt.json()).toMatchObject({ run_id: runId, recorded_cost_usd: log.costUsd,
       accounting_complete: true, reservations: { settled: 1 }, budget_denials: 1 })
+    const { calls } = await getGatewayTimeline(wallet.id, wallet.agent.id, runId)
+    expect(calls).toHaveLength(2)
+    expect(calls).toContainEqual(expect.objectContaining({ id: log.gatewayReservationId, status: "settled" }))
+    expect(calls).toContainEqual(expect.objectContaining({
+      id: (await refused.json()).request_id, status: "denied", attemptedAt: null,
+      responseAt: null, httpStatus: null, failedAt: null, settledAt: null,
+    }))
+    expect((await getGatewayTimeline(randomUUID(), wallet.agent.id, runId)).calls).toEqual([])
+  })
+
+  it("bounds the timeline, breaks ties by ID and leaves historical timing unknown", async () => {
+    const { getGatewayTimeline } = await import("@/lib/gatewayTimeline")
+    const wallet = await makeWallet()
+    const runId = randomUUID()
+    const createdAt = new Date()
+    const data = Array.from({ length: 21 }, () => ({
+      id: randomUUID(), agentId: wallet.agent.id, walletId: wallet.id, runId, model,
+      provider: "anthropic", reservedUsd: 1, inputRateUsdPerMillion: 1, outputRateUsdPerMillion: 2, createdAt,
+    }))
+    await db.gatewayReservation.createMany({ data })
+    const { calls, hasMore } = await getGatewayTimeline(wallet.id, wallet.agent.id, runId)
+    expect(hasMore).toBe(true)
+    expect(calls.map(call => call.id)).toEqual(data.map(row => row.id).sort().reverse().slice(0, 20))
+    expect(calls.every(call => call.attemptedAt === null && call.responseAt === null)).toBe(true)
+    expect(await getGatewayTimeline(wallet.id, wallet.agent.id, "invalid")).toEqual({ calls: [], hasMore: false })
+  })
+
+  it("scopes a provider rejection to its wallet, seat and run, excluding untagged calls", async () => {
+    const { getGatewayTimeline } = await import("@/lib/gatewayTimeline")
+    const wallet = await makeWallet()
+    const other = await makeWallet()
+    const runId = randomUUID()
+    const key = generateApiKey()
+    const sibling = await db.agent.create({ data: {
+      walletId: wallet.id, name: "sibling", apiKeyHash: key.hash, apiKeyPrefix: key.prefix,
+    } })
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "rate limited" }, { status: 429 })))
+    expect((await gatewayRequest(wallet, false, runId)).status).toBe(429)
+    const [released] = await reservations([wallet.id])
+    expect((await gatewayRequest(wallet)).status).toBe(429)
+    expect((await gatewayRequest(wallet, false, randomUUID())).status).toBe(429)
+    expect((await gatewayRequest({ key: key.raw }, false, runId)).status).toBe(429)
+    expect((await gatewayRequest(other, false, runId)).status).toBe(429)
+
+    expect((await reservations([wallet.id])).filter(row => row.runId === null)).toEqual([expect.objectContaining({
+      status: "released", attemptedAt: null, responseAt: null, httpStatus: null, failedAt: null,
+    })])
+    const timeline = await getGatewayTimeline(wallet.id, wallet.agent.id, runId)
+    expect(timeline.hasMore).toBe(false)
+    expect(timeline.calls).toEqual([expect.objectContaining({
+      id: released.id, status: "released", attemptedAt: expect.any(Date), responseAt: expect.any(Date),
+      httpStatus: 429, failedAt: null, settledAt: expect.any(Date),
+    })])
+    expect((await getGatewayTimeline(other.id, wallet.agent.id, runId)).calls).toEqual([])
+    const siblingCalls = (await getGatewayTimeline(wallet.id, sibling.id, runId)).calls
+    expect(siblingCalls).toHaveLength(1)
+    expect(siblingCalls[0].id).not.toBe(released.id)
+    await releaseGatewayBudget(released.id)
+    expect(await getGatewayTimeline(wallet.id, wallet.agent.id, runId)).toEqual(timeline)
+    expect(await logs([wallet.id, other.id])).toHaveLength(0)
   })
 
   it("returns only gateway evidence for the authenticated agent and requested run", async () => {
@@ -795,9 +860,12 @@ describe.skipIf(!run)("gateway reservations (Postgres)", () => {
     expect((await reservations(children.map((child) => child.id))).every((row) => row.status === "settled")).toBe(true)
   }, 15_000)
 
-  it("settles a dispatched call while paused and blocks new calls until the owner resumes the seat", async () => {
+  it.each(["before", "after"])("settles an admitted call paused %s dispatch and blocks new calls until resume", async (pause) => {
     const { PATCH } = await import("@/app/api/v1/agents/route")
+    const { getGatewayTimeline } = await import("@/lib/gatewayTimeline")
     const wallet = await makeWallet()
+    const runId = randomUUID()
+    const timeline = () => getGatewayTimeline(wallet.id, wallet.agent.id, runId)
     const owner = generateManagementKey()
     await db.wallet.update({
       where: { id: wallet.id },
@@ -816,23 +884,44 @@ describe.skipIf(!run)("gateway reservations (Postgres)", () => {
     let unblock!: () => void
     const gate = new Promise<void>((resolve) => { unblock = resolve })
     const reply = () => Response.json({ model: gatewayBody.model, usage: { input_tokens: 100, output_tokens: 20 } })
-    // Only the first fetch waits, so an unexpected second dispatch fails immediately.
-    const provider = vi.fn(async () => reply()).mockImplementationOnce(async () => {
-      await gate
-      return reply()
-    })
+    const provider = vi.fn(async () => reply())
+    if (pause === "before") {
+      // Hold the committed result at the route boundary. The real reservation
+      // transaction must have finished before the owner can pause this seat.
+      const budget = await import("@/lib/gatewayBudget")
+      const reserve = budget.reserveGatewayBudget
+      vi.spyOn(budget, "reserveGatewayBudget").mockImplementationOnce(async (...args) => {
+        const held = await reserve(...args)
+        await gate
+        return held
+      })
+    } else {
+      provider.mockImplementationOnce(async () => {
+        await gate
+        return reply()
+      })
+    }
     vi.stubGlobal("fetch", provider)
-    const first = observe(gatewayRequest(wallet))
+    const first = observe(gatewayRequest(wallet, false, runId))
     let reservationId: string
     try {
-      await waitUntil(async () => provider.mock.calls.length === 1, [first])
+      await waitUntil(async () => {
+        const [call] = (await timeline()).calls
+        return pause === "before" ? !!call : provider.mock.calls.length === 1 && !!call?.attemptedAt
+      }, [first])
       const pending = await reservations([wallet.id])
       expect(pending).toEqual([expect.objectContaining({ agentId: wallet.agent.id, status: "pending" })])
       reservationId = pending[0].id
+      const inFlight = await timeline()
+      expect(inFlight.calls).toEqual([expect.objectContaining({
+        id: reservationId, status: "pending", attemptedAt: pause === "before" ? null : expect.any(Date),
+        responseAt: null, httpStatus: null, failedAt: null, settledAt: null,
+      })])
 
       await setActive(false)
-      expect((await gatewayRequest(wallet)).status).toBe(401)
-      expect(provider).toHaveBeenCalledTimes(1)
+      expect((await gatewayRequest(wallet, false, runId)).status).toBe(401)
+      expect(provider).toHaveBeenCalledTimes(pause === "before" ? 0 : 1)
+      expect(await timeline()).toEqual(inFlight)
       expect(await reservations([wallet.id])).toEqual(pending)
       expect(await logs([wallet.id])).toHaveLength(0)
     } finally {
@@ -841,6 +930,14 @@ describe.skipIf(!run)("gateway reservations (Postgres)", () => {
     }
 
     expect((await first.promise).status).toBe(200)
+    expect(provider).toHaveBeenCalledTimes(1)
+    const settled = await timeline()
+    expect(settled.calls).toEqual([expect.objectContaining({
+      id: reservationId, status: "settled", attemptedAt: expect.any(Date), responseAt: expect.any(Date),
+      httpStatus: 200, failedAt: null, settledAt: expect.any(Date),
+    })])
+    await resolveGatewayBudget(reservationId, { model: gatewayBody.model, tokensIn: 100, tokensOut: 20 }, true)
+    expect(await timeline()).toEqual(settled)
     expect(await reservations([wallet.id])).toEqual([
       expect.objectContaining({ id: reservationId, status: "settled" }),
     ])
@@ -849,26 +946,35 @@ describe.skipIf(!run)("gateway reservations (Postgres)", () => {
     ])
 
     await setActive(true)
-    expect((await gatewayRequest(wallet)).status).toBe(200)
+    expect((await gatewayRequest(wallet, false, runId)).status).toBe(200)
     expect(provider).toHaveBeenCalledTimes(2)
+    expect((await timeline()).calls).toHaveLength(2)
     expect(await logs([wallet.id])).toHaveLength(2)
   }, 15_000)
 
   it("retains the full committed hold after a provider network failure", async () => {
+    const { getGatewayTimeline } = await import("@/lib/gatewayTimeline")
+    const runId = randomUUID()
     const perRequest = await gatewayReservationSize()
     const wallet = await makeWallet({ daily: Math.ceil(perRequest * 100) })
     const fetchMock = vi.fn().mockRejectedValue(new Error("connection lost after request dispatch"))
     vi.stubGlobal("fetch", fetchMock)
-    expect((await gatewayRequest(wallet)).status).toBe(502)
+    expect((await gatewayRequest(wallet, false, runId)).status).toBe(502)
     expect((await gatewayRequest(wallet)).status).toBe(402)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(await reservations([wallet.id])).toEqual([
       expect.objectContaining({ status: "pending", reservedUsd: perRequest, observedUsd: 0 }),
     ])
+    expect((await getGatewayTimeline(wallet.id, wallet.agent.id, runId)).calls).toEqual([expect.objectContaining({
+      status: "pending", attemptedAt: expect.any(Date), failedAt: expect.any(Date),
+      responseAt: null, httpStatus: null, settledAt: null,
+    })])
     expect(await logs([wallet.id])).toHaveLength(0)
   })
 
   it("retains unused capacity after cancellation of a partially metered provider stream", async () => {
+    const { getGatewayTimeline } = await import("@/lib/gatewayTimeline")
+    const runId = randomUUID()
     const perRequest = await gatewayReservationSize(true)
     const wallet = await makeWallet({ daily: Math.ceil(perRequest * 100) })
     const cancelled = vi.fn()
@@ -882,7 +988,7 @@ describe.skipIf(!run)("gateway reservations (Postgres)", () => {
       cancel: cancelled,
     }), { headers: { "content-type": "text/event-stream" } }))
     vi.stubGlobal("fetch", fetchMock)
-    const response = await gatewayRequest(wallet, true)
+    const response = await gatewayRequest(wallet, true, runId)
     expect(response.status).toBe(200)
     const reader = response.body!.getReader()
     expect((await reader.read()).done).toBe(false)
@@ -893,6 +999,10 @@ describe.skipIf(!run)("gateway reservations (Postgres)", () => {
     expect(await reservations([wallet.id])).toEqual([
       expect.objectContaining({ status: "uncertain", reservedUsd: perRequest, observedUsd: 0.000003 }),
     ])
+    expect((await getGatewayTimeline(wallet.id, wallet.agent.id, runId)).calls).toEqual([expect.objectContaining({
+      status: "uncertain", attemptedAt: expect.any(Date), responseAt: expect.any(Date),
+      httpStatus: 200, failedAt: null, settledAt: null,
+    })])
     expect(await logs([wallet.id])).toEqual([
       expect.objectContaining({ costUsd: 0.000003, tokensIn: 1, tokensOut: 0 }),
     ])
