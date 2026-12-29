@@ -18,6 +18,7 @@ export type BreakdownRow = {
   /** 0 to 1: this row against the largest in the list. */
   share: number
   href?: string
+  runsHref?: string
   chip?: string
 }
 
@@ -36,7 +37,12 @@ function Row({ row }: { row: BreakdownRow }) {
     <>
       <span className="sp-brk-main">
         <span className={`sp-brk-name${row.mono ? " pol-mono" : ""}`}>
-          {row.label}
+          {row.runsHref && row.href ? (
+            <>
+              <Link className="home-link" href={row.href}>{row.label}</Link>
+              <Link className="sp-brk-chip" prefetch={false} href={row.runsHref} aria-label={`Run receipts for ${row.label}`}>Run receipts →</Link>
+            </>
+          ) : row.label}
           {row.chip && <span className="sp-brk-chip">{row.chip}</span>}
         </span>
         <span className="sp-brk-sub">{row.sub}</span>
@@ -50,7 +56,7 @@ function Row({ row }: { row: BreakdownRow }) {
       </span>
     </>
   )
-  return row.href ? (
+  return row.href && !row.runsHref ? (
     <Link href={row.href} className="sp-brk-row sp-brk-link">{body}</Link>
   ) : (
     <div className="sp-brk-row">{body}</div>

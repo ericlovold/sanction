@@ -48,7 +48,7 @@ export async function buildAuditFeed(
       ? db.authorizationRequest.findMany({ where: { agentId: { in: agentIds }, createdAt }, orderBy: { createdAt: "desc" }, take: limit })
       : [],
     wantToken
-      ? db.tokenLog.findMany({ where: { agentId: { in: agentIds }, createdAt }, orderBy: { createdAt: "desc" }, take: limit })
+      ? db.tokenLog.findMany({ omit: { cacheReadTokens: true, cacheWriteTokens: true }, where: { agentId: { in: agentIds }, createdAt }, orderBy: { createdAt: "desc" }, take: limit })
       : [],
     wantInjection
       ? // RLS-scoped (SEC-3): the `credential` include joins CredentialVault

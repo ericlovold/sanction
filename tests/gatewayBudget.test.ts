@@ -58,6 +58,7 @@ let statements: Array<{ kind: "ancestry" | "locks" | "occupancy"; sql: string; v
 function rawStatement(query: Prisma.Sql | TemplateStringsArray, values: unknown[]) {
   return "sql" in query ? { sql: query.sql, values: query.values } : { sql: query.join("?"), values }
 }
+const RUN_ID = "3172d025-aa7c-431a-b0a1-7cc6f5644e12"
 const INPUT = { provider: "anthropic", model: "claude-sonnet-4", reservedUsd: 1 }
 const USAGE = { model: "claude-sonnet-4", tokensIn: 1000, tokensOut: 1000 }
 let reservation: {
@@ -88,6 +89,7 @@ beforeEach(() => {
   // traversal and aggregation; these tests exercise decisions over their rows.
   dbMock.$queryRaw.mockImplementation(async (query: Prisma.Sql | TemplateStringsArray, ...values: unknown[]) => {
     const statement = rawStatement(query, values)
+    if (statement.sql.includes("pg_catalog.pg_attribute")) return [{ ready: false }]
     if (statement.sql.includes("WITH RECURSIVE ancestors AS")) {
       statements.push({ kind: "ancestry", ...statement })
       return ancestors.map((node) => ({
@@ -115,9 +117,9 @@ beforeEach(() => {
 
 describe("durable gateway admission", () => {
   it("commits a hold using the model's snapshotted rates before returning its ID", async () => {
-    expect(await reserveGatewayBudget(AGENT, INPUT)).toEqual({ exhausted: false, spent: 0, budget: 10, reservationId: "reservation-1" })
+    expect(await reserveGatewayBudget(AGENT, { ...INPUT, runId: RUN_ID })).toEqual({ exhausted: false, spent: 0, budget: 10, reservationId: "reservation-1" })
     expect(dbMock.gatewayReservation.create).toHaveBeenCalledWith({ data: {
-      agentId: AGENT.id, walletId: AGENT.walletId, ...INPUT, inputRateUsdPerMillion: 3, outputRateUsdPerMillion: 15, createdAt: expect.any(Date),
+      agentId: AGENT.id, walletId: AGENT.walletId, ...INPUT, runId: RUN_ID, inputRateUsdPerMillion: 3, outputRateUsdPerMillion: 15, createdAt: expect.any(Date),
     } })
     expect(statements.map(({ kind }) => kind)).toEqual(["ancestry", "locks", "ancestry", "occupancy"])
     expect(statements[2].values).toEqual([AGENT.walletId, AGENT.id, AGENT.walletId])
@@ -170,10 +172,10 @@ describe("durable gateway admission", () => {
 
   it("does not create a hold when other committed holds occupy the budget", async () => {
     occupancy[0].holds = [10]
-    expect(await reserveGatewayBudget(AGENT, INPUT)).toMatchObject({ exhausted: true, spent: 10, horizon: "daily", decisionId: "denial-1" })
+    expect(await reserveGatewayBudget(AGENT, { ...INPUT, runId: RUN_ID })).toMatchObject({ exhausted: true, spent: 10, horizon: "daily", decisionId: "denial-1" })
     expect(dbMock.gatewayReservation.create).not.toHaveBeenCalled()
     expect(dbMock.authorizationRequest.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
-      agentId: AGENT.id, status: "denied", amountUsd: 0,
+      agentId: AGENT.id, runId: RUN_ID, status: "denied", amountUsd: 0,
       detailsJson: expect.objectContaining({ wallet_id: AGENT.walletId, provider: INPUT.provider, model: INPUT.model, horizon: "daily", occupied_usd: 10, limit_usd: 10, requested_reservation_usd: 1 }),
     }) }))
   })
@@ -472,6 +474,21 @@ describe("gateway budget denial receipts", () => {
 })
 
 describe("gateway settlement", () => {
+  it("settles against the pre-migration preview schema without cache columns", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview")
+    try {
+      expect(await resolveGatewayBudget(reservation.id, { ...USAGE, cacheReadTokens: 0 }, true)).toBe(0.018)
+      const { create, update, select } = dbMock.tokenLog.upsert.mock.calls[0][0]
+      expect(select).toEqual({ id: true })
+      for (const data of [create, update]) {
+        expect(data).not.toHaveProperty("cacheReadTokens")
+        expect(data).not.toHaveProperty("cacheWriteTokens")
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("settles one linked log and makes retries return the persisted result without writing again", async () => {
     expect(await resolveGatewayBudget(reservation.id, USAGE, true)).toBe(0.018)
     expect(reservation.status).toBe("settled")
@@ -531,6 +548,21 @@ describe("gateway settlement", () => {
   it("prices cache writes and reads from the frozen input rate", async () => {
     const usage = { ...USAGE, tokensIn: 1000, tokensOut: 0, cacheWriteTokens: 400, cacheWrite1hTokens: 100, cacheReadTokens: 200 }
     expect(await resolveGatewayBudget(reservation.id, usage, true)).toBe(0.002985)
+    const counts = { cacheReadTokens: 200, cacheWriteTokens: 400, tokensIn: 1000 }
+    const { create, update } = dbMock.tokenLog.upsert.mock.calls[0][0]
+    expect(create).toMatchObject(counts)
+    expect(update).toMatchObject(counts)
+  })
+
+  it("distinguishes reported zero cache reads from missing writes", async () => {
+    await resolveGatewayBudget(reservation.id, { ...USAGE, cacheReadTokens: 0 }, true)
+    expect(dbMock.tokenLog.upsert.mock.calls[0][0].create).toMatchObject({ cacheReadTokens: 0, cacheWriteTokens: null })
+  })
+
+  it("leaves cache counts unknown for other providers", async () => {
+    reservation.provider = "gemini"
+    await resolveGatewayBudget(reservation.id, { ...USAGE, cacheReadTokens: 0, cacheWriteTokens: 0 }, true)
+    expect(dbMock.tokenLog.upsert.mock.calls[0][0].create).toMatchObject({ cacheReadTokens: null, cacheWriteTokens: null })
   })
 
   it.each([

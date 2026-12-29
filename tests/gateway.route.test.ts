@@ -41,6 +41,7 @@ vi.mock("@/lib/gatewayBudget", async (orig) => ({
 }))
 import { notifyTokenBudgetThreshold } from "../lib/thresholds"
 
+const RUN_ID = "3172d025-aa7c-431a-b0a1-7cc6f5644e12"
 const KEY = "pxy_testagentkey"
 const AGENT = {
   id: "agent_1",
@@ -53,8 +54,9 @@ const AGENT = {
 
 const realFetch = global.fetch
 
-function req(provider: string, path: string, opts: { key?: string | null; body?: unknown; providerAuth?: boolean; method?: "POST" | "GET" } = {}) {
+function req(provider: string, path: string, opts: { key?: string | null; runId?: string; body?: unknown; providerAuth?: boolean; method?: "POST" | "GET" } = {}) {
   const headers: Record<string, string> = { "content-type": "application/json" }
+  if (opts.runId !== undefined) headers["x-sanction-run-id"] = opts.runId
   if (opts.providerAuth !== false) headers["authorization"] = "Bearer caller-own-key"
   if (opts.key !== null) headers["x-sanction-key"] = opts.key ?? KEY
   return new NextRequest(`https://test.local/api/gateway/${provider}/${path}`, {
@@ -108,6 +110,17 @@ describe("gateway proxy — gates before the upstream call", () => {
     expect(res.status).toBe(401)
   })
 
+  it.each(["", "customer-name", RUN_ID.toUpperCase(), RUN_ID.replace("-4", "-7"), RUN_ID.replace("-b", "-f"), RUN_ID + "," + RUN_ID])(
+    "rejects malformed run IDs before reservation or forwarding (%j)", async (runId) => {
+      global.fetch = vi.fn()
+      const res = await gateway(req("anthropic", "v1/messages", { runId }), params("anthropic", "v1/messages"))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({ code: "INVALID_RUN_ID" })
+      expect(reserveGatewayBudget).not.toHaveBeenCalled()
+      expect(global.fetch).not.toHaveBeenCalled()
+    },
+  )
+
   it("402 before spending when the daily token budget is exhausted", async () => {
     vi.mocked(reserveGatewayBudget).mockResolvedValue({ exhausted: true, spent: 10, budget: 10, horizon: "daily" } as never)
     global.fetch = vi.fn()
@@ -132,7 +145,7 @@ describe("gateway proxy — forwarding and metering", () => {
     const fetchMock = vi.fn(async () => new Response(upstreamBody, { status: 200, headers: { "content-type": "application/json" } }))
     global.fetch = fetchMock as never
 
-    const res = await gateway(req("anthropic", "v1/messages"), params("anthropic", "v1/messages"))
+    const res = await gateway(req("anthropic", "v1/messages", { runId: RUN_ID }), params("anthropic", "v1/messages"))
     expect(res.status).toBe(200)
 
     const [calledUrl, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
@@ -140,6 +153,9 @@ describe("gateway proxy — forwarding and metering", () => {
     expect(String(calledUrl)).toContain("/v1/messages")
     // the Sanction key must never reach the provider
     expect(new Headers(init.headers).get("x-sanction-key")).toBeNull()
+
+    expect(new Headers(init.headers).has("x-sanction-run-id")).toBe(false)
+    expect(reserveGatewayBudget).toHaveBeenCalledWith(AGENT, expect.objectContaining({ runId: RUN_ID }))
 
     // usage came off the response body and was metered
     expect(resolveGatewayBudget).toHaveBeenCalledWith("hold_1", expect.objectContaining({ tokensIn: 100, tokensOut: 50 }), true)
@@ -780,10 +796,10 @@ it("returns the typed freeze denial when the wallet freezes during reservation",
 it("records a legacy non-generating budget denial before returning 402", async () => {
   vi.mocked(isBudgetExhausted).mockResolvedValue({ exhausted: true, spent: 10, budget: 10, horizon: "daily" })
   global.fetch = vi.fn()
-  const res = await gateway(req("openai", "v1/models", { method: "GET" }), params("openai", "v1/models"))
+  const res = await gateway(req("openai", "v1/models", { method: "GET", runId: RUN_ID }), params("openai", "v1/models"))
   expect(res.status).toBe(402)
   expect(await res.json()).toMatchObject({ request_id: "denial_1", horizon: "daily" })
-  expect(recordGatewayBudgetDenial).toHaveBeenCalledWith(AGENT, expect.objectContaining({ provider: "openai", path: "v1/models", verdict: expect.objectContaining({ exhausted: true }) }))
+  expect(recordGatewayBudgetDenial).toHaveBeenCalledWith(AGENT, expect.objectContaining({ provider: "openai", runId: RUN_ID, path: "v1/models", verdict: expect.objectContaining({ exhausted: true }) }))
   expect(global.fetch).not.toHaveBeenCalled()
 })
 

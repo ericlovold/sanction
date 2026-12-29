@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 // session proves ownership, so no old key is required — the "I lost my admin
 // key" recovery. The old key dies on write; the session is re-set to the new one.
 const { dbMock, sessionMock, revalidateMock } = vi.hoisted(() => ({
-  dbMock: { wallet: { update: vi.fn() }, agent: { findUnique: vi.fn(), update: vi.fn() }, agentClearance: { upsert: vi.fn() } },
+  dbMock: { wallet: { update: vi.fn() }, agent: { updateMany: vi.fn() }, agentClearance: { upsert: vi.fn() } },
   sessionMock: { requireSessionRole: vi.fn(), setSession: vi.fn(async () => {}) },
   revalidateMock: vi.fn(),
 }))
@@ -83,34 +83,65 @@ describe("updateLimitsAction — malformed input is refused, never read as 'inhe
   const limits = (fields: Record<string, string>) => {
     const f = new FormData()
     f.set("agent_id", "agent_1")
+    f.set("original_model_limit_cents", "inherit")
+    f.set("daily_token_budget_usd", "")
     for (const [k, v] of Object.entries(fields)) f.set(k, v)
-    return updateLimitsAction({ ok: false, error: "" }, f)
+    return updateLimitsAction({ ok: false, error: "", modelLimitCents: null }, f)
   }
 
   beforeEach(() => {
     sessionMock.requireSessionRole.mockResolvedValue({ id: "wallet_1" })
-    dbMock.agent.findUnique.mockResolvedValue({ id: "agent_1", walletId: "wallet_1" })
-    dbMock.agent.update.mockResolvedValue({})
+    dbMock.agent.updateMany.mockResolvedValue({ count: 1 })
   })
 
   it.each(["-5", "abc", "1e999"])("rejects budget %s instead of removing the cap", async (bad) => {
     const res = await limits({ daily_spend_budget_usd: bad })
     expect(res.ok).toBe(false)
     expect(res.error).toMatch(/budget/i)
-    expect(dbMock.agent.update).not.toHaveBeenCalled()
+    expect(dbMock.agent.updateMany).not.toHaveBeenCalled()
   })
 
   it.each(["next tuesday", "2026-02-30"])("rejects expiry %s instead of clearing it", async (bad) => {
     const res = await limits({ expires_at: bad })
     expect(res.ok).toBe(false)
     expect(res.error).toMatch(/expir/i)
-    expect(dbMock.agent.update).not.toHaveBeenCalled()
+    expect(dbMock.agent.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("rejects a stale full edit before changing clearance", async () => {
+    dbMock.agent.updateMany.mockResolvedValueOnce({ count: 0 })
+    const result = await limits({ original_model_limit_cents: "0", daily_token_budget_usd: "5", holder: "new", clearance: "4" })
+    expect(dbMock.agent.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "agent_1", walletId: "wallet_1", dailyTokenBudgetUsd: 0 },
+    }))
+    expect(result.ok).toBe(false)
+    expect(result.error).toMatch(/changed.*reload/i)
+    expect(dbMock.agentClearance.upsert).not.toHaveBeenCalled()
+    expect(revalidateMock).not.toHaveBeenCalled()
+  })
+
+  it("advances the comparison from inherited to explicit for the next edit", async () => {
+    const first = await limits({ daily_token_budget_usd: "7.12", clearance: "3" })
+    expect(first.modelLimitCents).toBe(712)
+    expect(dbMock.agentClearance.upsert).toHaveBeenCalledOnce()
+    const second = await limits({ original_model_limit_cents: String(first.modelLimitCents), daily_token_budget_usd: "" })
+    expect(second.modelLimitCents).toBeNull()
+    expect(dbMock.agent.updateMany.mock.calls.map(([arg]) => arg.where.dailyTokenBudgetUsd)).toEqual([null, 712])
+  })
+
+  it("rejects a missing comparison without making changes", async () => {
+    const form = new FormData()
+    form.set("agent_id", "agent_1")
+    form.set("daily_token_budget_usd", "")
+    const result = await updateLimitsAction({ ok: false, error: "", modelLimitCents: null }, form)
+    expect(result.ok).toBe(false)
+    expect(dbMock.agent.updateMany).not.toHaveBeenCalled()
   })
 
   it("blank still means inherit / no expiry; valid values are stored in cents", async () => {
     const res = await limits({ daily_spend_budget_usd: "", per_transaction_max_usd: "12.5", expires_at: "" })
     expect(res.ok).toBe(true)
-    const data = dbMock.agent.update.mock.calls[0][0].data
+    const data = dbMock.agent.updateMany.mock.calls[0][0].data
     expect(data.dailySpendBudgetUsd).toBeNull()
     expect(data.perTransactionMaxUsd).toBe(1250)
     expect(data.expiresAt).toBeNull()

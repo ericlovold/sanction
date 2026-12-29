@@ -1,5 +1,6 @@
 {
   "crons": [
+    { "path": "/api/cron/run-spikes", "schedule": "*/15 * * * *" },
     { "path": "/api/cron/digests", "schedule": "0 14 * * 1" },
     { "path": "/api/cron/cleanup", "schedule": "17 5 * * *" },
     { "path": "/api/cron/usage-sync", "schedule": "7 * * * *" }

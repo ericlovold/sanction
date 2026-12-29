@@ -1,3 +1,4 @@
+import { hasTokenCacheColumns } from "./tokenCacheColumns"
 import { db } from "./db"
 import { Prisma } from "./generated/prisma/client"
 import { inheritedTokenDefaults, type WalletBudgetNode } from "./cascadeBudget"
@@ -14,12 +15,13 @@ export type GatewayBudgetAgent = {
   wallet: { policy: { dailyTokenBudgetUsd: number; monthlyTokenBudgetUsd?: number | null } | null }
 }
 
-export type GatewayReservationInput = { provider: string; model: string; reservedUsd: number }
+export type GatewayReservationInput = { provider: string; model: string; reservedUsd: number; runId?: string }
 export type GatewayReservationVerdict = TokenBudgetVerdict & { reservationId?: string; decisionId?: string }
 export type GatewayBudgetDenialInput = {
   provider: string
   model?: string
   path?: string
+  runId?: string
   requestedUsd?: number
   verdict: TokenBudgetVerdict
 }
@@ -310,6 +312,7 @@ export async function recordGatewayBudgetDenial(
   const receipt = await tx.authorizationRequest.create({
     data: {
       agentId: agent.id,
+      runId: input.runId,
       kind: "tool",
       action: "invoke",
       amountUsd: 0,
@@ -350,7 +353,7 @@ export async function reserveGatewayBudget(agent: GatewayBudgetAgent, input: Gat
     const verdict = await checkBudget(tx, current, reservedUsd, chain, now)
     if (verdict.exhausted) {
       const decisionId = await recordGatewayBudgetDenial(current, {
-        provider: input.provider, model: input.model, requestedUsd: reservedUsd, verdict,
+        provider: input.provider, model: input.model, runId: input.runId, requestedUsd: reservedUsd, verdict,
       }, tx)
       return { ...verdict, decisionId }
     }
@@ -380,7 +383,7 @@ export async function recordTokenUsageUnderBudget(agent: GatewayBudgetAgent, usa
     const now = new Date()
     const verdict = await checkBudget(tx, current, usage.costUsd, chain, now)
     if (verdict.exhausted) return verdict
-    const log = await tx.tokenLog.create({ data: { agentId: agent.id, ...usage, createdAt: now } })
+    const log = await tx.tokenLog.create({ select: { id: true }, data: { agentId: agent.id, ...usage, createdAt: now } })
     return { ...verdict, logId: log.id }
   }, { isolationLevel: "ReadCommitted" })
 }
@@ -414,8 +417,19 @@ export async function resolveGatewayBudget(reservationId: string, usage: Gateway
     if (complete && cost < reservation.observedUsd) throw new Error("Final gateway usage contradicts an earlier observation")
     const observedUsd = Math.max(reservation.observedUsd, cost)
     const now = new Date()
-    const logData = { model: reservation.model, tokensIn: usage.tokensIn, tokensOut: usage.tokensOut, costUsd: observedUsd, taskLabel: `gateway:${reservation.provider}` }
+    const logData = {
+      model: reservation.model,
+      tokensIn: usage.tokensIn,
+      tokensOut: usage.tokensOut,
+      ...(await hasTokenCacheColumns(tx) ? {
+        cacheReadTokens: reservation.provider === "anthropic" ? usage.cacheReadTokens ?? null : null,
+        cacheWriteTokens: reservation.provider === "anthropic" ? usage.cacheWriteTokens ?? null : null,
+      } : {}),
+      costUsd: observedUsd,
+      taskLabel: `gateway:${reservation.provider}`,
+    }
     await tx.tokenLog.upsert({
+      select: { id: true },
       where: { gatewayReservationId: reservationId },
       create: { agentId: reservation.agentId, gatewayReservationId: reservationId, ...logData, createdAt: now },
       update: {

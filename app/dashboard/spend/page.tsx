@@ -17,7 +17,7 @@ import { SpendBreakdown, type BreakdownTab } from "@/components/spend-breakdown"
 import { decisionsThisMonth } from "@/lib/decisionMeter"
 import { seatHealth, type SeatHealthInput } from "@/lib/seatHealth"
 import { decisionCode } from "@/lib/decisions"
-import { closestToLimit, countAgentsAtLimit, denialReason, meter, paceNote, shares, zoneLabel } from "@/lib/spendView"
+import { closestToLimit, countAgentsAtLimit, denialReason, foldCategorySpend, meter, paceNote, shares, zoneLabel } from "@/lib/spendView"
 
 export const dynamic = "force-dynamic"
 
@@ -203,7 +203,7 @@ async function getSpend(walletId: string, now: Date) {
   return {
     wallet, policy: wallet?.policy ?? null, modelDefaultCents: modelDefaults.get(walletId) ?? null,
     tokDay, spendDay, tokMonth, spendMonth,
-    byModel, byTask: byTask.filter((t) => (t._sum.costUsd ?? 0) > 0), byCategory,
+    byModel, byTask: byTask.filter((t) => (t._sum.costUsd ?? 0) > 0), byCategory: foldCategorySpend(byCategory),
     agentList, days, mix, decisions,
     tokenByMonthDay, spendByMonthDay, seatFlags, limitRows, unruled,
   }
@@ -328,6 +328,7 @@ export default async function SpendPage({ searchParams }: {
         detail: a.spend > 0 ? `${fmtUsd(a.spend)} in purchases` : undefined,
         share: agentShare[i],
         href: `/dashboard/agents#seat-${a.id}`,
+        runsHref: view.isSession ? `/dashboard/spend/runs/${encodeURIComponent(a.id)}` : undefined,
         chip: a.override ? `Own limits: ${a.override}` : undefined,
       })),
       empty: s.agentList.length === 0

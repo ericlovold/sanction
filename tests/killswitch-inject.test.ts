@@ -12,10 +12,11 @@ const { dbMock, sessionMock } = vi.hoisted(() => ({
     agent: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     executionToken: { findUnique: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
+    agentControlReceipt: { create: vi.fn() },
     credentialVault: { findFirst: vi.fn() },
     credentialInjection: { create: vi.fn() },
   },
-  sessionMock: { requireSessionRole: vi.fn(), setSession: vi.fn() },
+  sessionMock: { getSessionMember: vi.fn(), requireSessionRole: vi.fn(), setSession: vi.fn() },
 }))
 vi.mock("@/lib/db", () => ({ db: dbMock }))
 vi.mock("@/lib/rls", () => ({ withTenant: (_w: unknown, fn: (tx: unknown) => unknown) => fn(dbMock) }))
@@ -51,6 +52,7 @@ const mgmtReq = (method: string, path: string, body: unknown) =>
   })
 
 const REVOKE_AGENT = { where: { agentId: AID, status: "active" }, data: { status: "revoked", revokedAt: expect.any(Date) } }
+const REVOKE_CONTROL = { ...REVOKE_AGENT, where: { ...REVOKE_AGENT.where, walletId: WID } }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -65,6 +67,7 @@ beforeEach(() => {
   dbMock.wallet.update.mockResolvedValue({ id: WID, frozenAt: new Date(), frozenReason: null })
   dbMock.credentialVault.findFirst.mockResolvedValue({ id: "cred_1", walletId: WID, label: "SECRET", type: "api_key", minClearance: 1, revokedAt: null, expiresAt: null })
   sessionMock.requireSessionRole.mockResolvedValue({ id: WID })
+  sessionMock.getSessionMember.mockResolvedValue({ wallet: OWNER_WALLET, role: "admin", actor: { type: "user", userId: "admin1" } })
 })
 
 describe("POST /credentials/inject — kill switches reach the vault", () => {
@@ -133,9 +136,19 @@ describe("kill switches revoke outstanding execution tokens", () => {
 
   it("PATCH /agents active:false revokes; other PATCHes do not", async () => {
     expect((await patchAgent(mgmtReq("PATCH", "agents", { wallet_id: WID, agent_id: AID, active: false }))).status).toBe(200)
-    expect(dbMock.executionToken.updateMany).toHaveBeenCalledWith(REVOKE_AGENT)
+    expect(dbMock.executionToken.updateMany).toHaveBeenCalledWith(REVOKE_CONTROL)
     dbMock.executionToken.updateMany.mockClear()
     await patchAgent(mgmtReq("PATCH", "agents", { wallet_id: WID, agent_id: AID, active: true }))
+    expect(dbMock.executionToken.updateMany).not.toHaveBeenCalled()
+  })
+
+  it.each(["previous-wallet", null])("rejects stale or missing wallet %s before pausing", async wallet => {
+    const form = new FormData()
+    form.set("agent_id", AID)
+    form.set("active", "false")
+    if (wallet !== null) form.set("wallet_id", wallet)
+    await setAgentActiveAction(form)
+    expect(dbMock.agent.updateMany).not.toHaveBeenCalled()
     expect(dbMock.executionToken.updateMany).not.toHaveBeenCalled()
   })
 
@@ -143,13 +156,23 @@ describe("kill switches revoke outstanding execution tokens", () => {
     const form = (active: string) => {
       const f = new FormData()
       f.set("agent_id", AID)
+      f.set("wallet_id", WID)
       f.set("active", active)
       return f
     }
-    await setAgentActiveAction(form("false"))
-    expect(dbMock.executionToken.updateMany).toHaveBeenCalledWith(REVOKE_AGENT)
+    const pause = form("false")
+    pause.set("actorUserId", "forged")
+    await setAgentActiveAction(pause)
+    expect(dbMock.agentControlReceipt.create.mock.calls[0][0].data).toEqual({
+      walletId: WID, agentId: AID, active: false, tokensRevoked: 1, source: "dashboard_user", actorUserId: "admin1",
+    })
+    expect(dbMock.executionToken.updateMany).toHaveBeenCalledWith(REVOKE_CONTROL)
     dbMock.executionToken.updateMany.mockClear()
+    sessionMock.getSessionMember.mockResolvedValueOnce({ wallet: OWNER_WALLET, role: "owner", actor: { type: "key" } })
     await setAgentActiveAction(form("true"))
+    expect(dbMock.agentControlReceipt.create.mock.calls[1][0].data).toEqual({
+      walletId: WID, agentId: AID, active: true, tokensRevoked: 0, source: "dashboard_key", actorUserId: null,
+    })
     expect(dbMock.executionToken.updateMany).not.toHaveBeenCalled()
   })
 
@@ -192,10 +215,27 @@ describe("kill switches revoke outstanding execution tokens", () => {
     it("dashboard setAgentActiveAction scopes the write to the wallet", async () => {
       const f = new FormData()
       f.set("agent_id", AID)
+      f.set("wallet_id", WID)
       f.set("active", "false")
       await setAgentActiveAction(f)
       expect(dbMock.agent.updateMany.mock.calls[0][0].where).toEqual({ id: AID, walletId: WID })
       expect(dbMock.executionToken.updateMany).not.toHaveBeenCalled()
     })
   })
+})
+
+it("skips receipts on budget-only updates, malformed commands, and viewer attempts", async () => {
+  expect((await patchAgent(mgmtReq("PATCH", "agents", {
+    wallet_id: WID, agent_id: AID, daily_token_budget_usd: 1,
+  }))).status).toBe(200)
+  const form = new FormData()
+  form.set("wallet_id", WID)
+  form.set("agent_id", AID)
+  form.set("active", "invalid")
+  await setAgentActiveAction(form)
+  form.set("active", "false")
+  sessionMock.getSessionMember.mockResolvedValueOnce({ wallet: OWNER_WALLET, role: "viewer" })
+  await setAgentActiveAction(form)
+  expect(dbMock.agent.updateMany).toHaveBeenCalledTimes(1)
+  expect(dbMock.agentControlReceipt.create).not.toHaveBeenCalled()
 })

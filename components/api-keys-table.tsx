@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useActionState, useEffect, useMemo, useState } from "react"
 import { CheckCircle2, ChevronRight, Clipboard, KeyRound, Power, RotateCw, Search, SlidersHorizontal } from "lucide-react"
 import {
@@ -7,7 +8,6 @@ import {
   setAgentActiveAction,
   updateLimitsAction,
   type RotateState,
-  type LimitsState,
 } from "@/app/dashboard/keys/actions"
 import { agentState } from "@/lib/dashboardCounts"
 import { KeyConnect } from "@/components/key-connect"
@@ -81,7 +81,6 @@ function Copy({ value }: { value: string }) {
 }
 
 const rotateInit: RotateState = { ok: false, error: "" }
-const limitsInit: LimitsState = { ok: false, error: "" }
 
 function hasOverrides(agent: ConsoleAgent) {
   return (
@@ -94,7 +93,6 @@ function hasOverrides(agent: ConsoleAgent) {
 
 function KeyRow({ agent, editable, startOpen, asOf }: { agent: ConsoleAgent; editable: boolean; startOpen: boolean; asOf?: string }) {
   const [rotate, rotateAction, rotating] = useActionState(rotateKeyAction, rotateInit)
-  const [limits, limitsFormAction, savingLimits] = useActionState(updateLimitsAction, limitsInit)
   const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState(startOpen)
   const [connectOpen, setConnectOpen] = useState(false)
@@ -173,6 +171,7 @@ function KeyRow({ agent, editable, startOpen, asOf }: { agent: ConsoleAgent; edi
             </button>
             {editable && (
               <>
+                <Link prefetch={false} href={`/dashboard/spend/runs/${encodeURIComponent(agent.id)}`} className="g-btn g-btn-quiet g-btn-sm">Run receipts</Link>
                 <button type="button" onClick={() => setOpen((o) => !o)} className="g-btn g-btn-quiet g-btn-sm">
                   <SlidersHorizontal className="size-3.5" />
                   {open ? "Hide limits" : "Limits and holder"}
@@ -193,6 +192,7 @@ function KeyRow({ agent, editable, startOpen, asOf }: { agent: ConsoleAgent; edi
                 </button>
                 <form action={setAgentActiveAction} className="seat-inline seat-push">
                   <input type="hidden" name="agent_id" value={agent.id} />
+                  <input type="hidden" name="wallet_id" value={agent.walletId} />
                   <input type="hidden" name="active" value={agent.isActive ? "false" : "true"} />
                   <button type="submit" className={`g-btn g-btn-quiet g-btn-sm${agent.isActive ? " seat-danger" : ""}`}>
                     <Power className="size-3.5" />
@@ -215,56 +215,66 @@ function KeyRow({ agent, editable, startOpen, asOf }: { agent: ConsoleAgent; edi
             </div>
           )}
 
-          {editable && open && (
-            <form action={limitsFormAction} className="seat-form">
-              <input type="hidden" name="agent_id" value={agent.id} />
-              <p className="seat-form-note">Limits for this agent only. Leave a field blank to use the wallet policy.</p>
-              <div className="seat-form-grid">
-                {([
-                  ["daily_token_budget_usd", "Daily model spend ($)", agent.dailyTokenBudgetUsd],
-                  ["daily_spend_budget_usd", "Daily purchases ($)", agent.dailySpendBudgetUsd],
-                  ["per_transaction_max_usd", "Largest single purchase ($)", agent.perTransactionMaxUsd],
-                  ["escalate_over_usd", "Ask a person above ($)", agent.escalateOverUsd],
-                ] as const).map(([name, label, val]) => (
-                  <label key={name}>
-                    {label}
-                    <input name={name} defaultValue={dollars(val)} inputMode="decimal" placeholder="Wallet policy" className="g-input" />
-                  </label>
-                ))}
-                <label>
-                  Holder (for the record only)
-                  <input name="holder" defaultValue={agent.holder ?? ""} maxLength={120} placeholder="Unassigned" className="g-input" />
-                </label>
-                <label>
-                  Expires (the key stops working after)
-                  <input name="expires_at" type="date" defaultValue={agent.expiresAt ? agent.expiresAt.slice(0, 10) : ""} className="g-input" />
-                </label>
-                <label>
-                  Clearance
-                  <select name="clearance" defaultValue={agent.clearance ?? 1} className="g-input">
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <option key={n} value={n}>{n}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <div className="add-pop-row">
-                {!limits.ok && limits.error && <span className="add-pop-error" style={{ margin: 0 }}>{limits.error}</span>}
-                {limits.ok && (
-                  <span className="seat-saved">
-                    <CheckCircle2 className="size-3.5" />
-                    Saved
-                  </span>
-                )}
-                <button type="submit" disabled={savingLimits} className="g-btn g-btn-primary g-btn-sm">
-                  {savingLimits ? "Saving…" : "Save"}
-                </button>
-              </div>
-            </form>
-          )}
+          {editable && open && <LimitsEditor agent={agent} />}
         </div>
       )}
     </div>
+  )
+}
+
+// Mounting captures the limit the operator saw. Only a successful save
+// advances that snapshot while the editor remains open.
+function LimitsEditor({ agent }: { agent: ConsoleAgent }) {
+  const [limits, limitsFormAction, savingLimits] = useActionState(updateLimitsAction, {
+    ok: false, error: "", modelLimitCents: agent.dailyTokenBudgetUsd,
+  })
+  return (
+    <form action={limitsFormAction} className="seat-form">
+      <input type="hidden" name="agent_id" value={agent.id} />
+      <input type="hidden" name="original_model_limit_cents" value={limits.modelLimitCents ?? "inherit"} />
+      <p className="seat-form-note">Limits for this agent only. Leave a field blank to use the wallet policy.</p>
+      <div className="seat-form-grid">
+        {([
+          ["daily_token_budget_usd", "Daily model spend ($)", limits.modelLimitCents],
+          ["daily_spend_budget_usd", "Daily purchases ($)", agent.dailySpendBudgetUsd],
+          ["per_transaction_max_usd", "Largest single purchase ($)", agent.perTransactionMaxUsd],
+          ["escalate_over_usd", "Ask a person above ($)", agent.escalateOverUsd],
+        ] as const).map(([name, label, val]) => (
+          <label key={name}>
+            {label}
+            <input name={name} defaultValue={dollars(val)} inputMode="decimal" placeholder="Wallet policy" className="g-input" />
+          </label>
+        ))}
+        <label>
+          Holder (for the record only)
+          <input name="holder" defaultValue={agent.holder ?? ""} maxLength={120} placeholder="Unassigned" className="g-input" />
+        </label>
+        <label>
+          Expires (the key stops working after)
+          <input name="expires_at" type="date" defaultValue={agent.expiresAt ? agent.expiresAt.slice(0, 10) : ""} className="g-input" />
+        </label>
+        <label>
+          Clearance
+          <select name="clearance" defaultValue={agent.clearance ?? 1} className="g-input">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="add-pop-row">
+        {!limits.ok && limits.error && <span role="alert" className="add-pop-error" style={{ margin: 0 }}>{limits.error}</span>}
+        {limits.ok && (
+          <span className="seat-saved">
+            <CheckCircle2 className="size-3.5" />
+            Saved
+          </span>
+        )}
+        <button type="submit" disabled={savingLimits} className="g-btn g-btn-primary g-btn-sm">
+          {savingLimits ? "Saving…" : "Save"}
+        </button>
+      </div>
+    </form>
   )
 }
 

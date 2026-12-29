@@ -17,6 +17,11 @@ as fact here.
 
 ## Open
 
+- [ ] 2026-12-29 — [Revocation and incident evidence](plans/revocation-evidence.md).
+      Record explicit agent controls, then trace gateway dispatch, provider
+      acknowledgement, cross-system ordering and verifiable export. First
+      proof covers a late settlement and a blocked call after a pause.
+
 - [ ] 2026-11-23 — Validate the [AI spend connectors](plans/ai-spend-validation.md) against live provider accounts (needs an arc).
 
 - [ ] 2026-11-23 — `next dev` no longer starts in a cloud session: the `eve`

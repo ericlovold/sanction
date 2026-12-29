@@ -167,6 +167,18 @@ describe("cached / thinking / array-shaped usage", () => {
     expect(costUsd(u.model, u.tokensIn, u.tokensOut, u)).toBe(9.75)
   })
 
+  it("anthropic: preserves explicit zero cache counts without inventing omitted counts", () => {
+    const usage = { input_tokens: 10, output_tokens: 1, cache_creation_input_tokens: 0 }
+    const extracted = GATEWAY_PROVIDERS.anthropic.extract({ usage }, "v1/messages")
+    expect(extracted).toMatchObject({ tokensIn: 10, cacheWriteTokens: 0 })
+    expect(extracted).not.toHaveProperty("cacheReadTokens")
+
+    const m = makeStreamMeter("anthropic")
+    m.feed({ type: "message_start", message: { usage: { input_tokens: 10, cache_read_input_tokens: 0 } } })
+    expect(m.result()).toMatchObject({ tokensIn: 10, cacheReadTokens: 0 })
+    expect(m.result()).not.toHaveProperty("cacheWriteTokens")
+  })
+
   it("anthropic stream: cache tokens from message_start are metered", () => {
     const m = makeStreamMeter("anthropic")
     m.feed({ type: "message_start", message: { model: "claude-x", usage: { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 1 } } })

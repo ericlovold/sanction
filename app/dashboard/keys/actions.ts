@@ -4,8 +4,11 @@ import { revalidatePath } from "next/cache"
 import { db } from "@/lib/db"
 import { withTenant } from "@/lib/rls"
 import { generateApiKey, generateManagementKey } from "@/lib/apiKey"
-import { requireSessionRole, setSession } from "@/lib/session"
+import { hasRole } from "@/lib/roles"
+import { recordAgentControl } from "@/lib/agentControl"
+import { getSessionMember, requireSessionRole, setSession } from "@/lib/session"
 import { revokeActiveExecutionTokens } from "@/lib/executionTokens"
+import { originalModelLimit, limitConflict } from "@/lib/modelLimit"
 import { parseEndOfDay } from "@/lib/dateInput"
 
 // Resolve an agent only if it belongs to the logged-in wallet. Session-gated —
@@ -82,14 +85,21 @@ export async function resetManagementKeyAction(_prev: MgmtKeyState, _form: FormD
 // shaped (reads agent_id + active from the form) so it binds directly to a form.
 export async function setAgentActiveAction(form: FormData): Promise<void> {
   const agentId = String(form.get("agent_id") ?? "")
-  const active = String(form.get("active") ?? "") === "true"
-  const owned = await ownedAgent(agentId)
-  if (!owned) return
-  await withTenant(owned.wallet.id, async (tx) => {
-    const res = await tx.agent.updateMany({ where: { id: agentId, walletId: owned.wallet.id }, data: { isActive: active } })
+  const value = form.get("active")
+  if (!agentId || (value !== "true" && value !== "false")) return
+  const active = value === "true"
+  const member = await getSessionMember()
+  if (!member || !hasRole(member.role, "admin") || form.get("wallet_id") !== member.wallet.id) return
+  const { wallet, actor } = member
+  await withTenant(wallet.id, async (tx) => {
+    const res = await tx.agent.updateMany({ where: { id: agentId, walletId: wallet.id }, data: { isActive: active } })
     if (res.count !== 1) return
-    if (!active) await revokeActiveExecutionTokens({ agentId }, tx)
+    await recordAgentControl(tx, wallet.id, agentId, active, actor.type === "user"
+      ? { source: "dashboard_user", actorUserId: actor.userId }
+      : { source: "dashboard_key" })
   })
+  revalidatePath("/dashboard/spend/runs/[agentId]", "page")
+  revalidatePath("/dashboard/spend/alerts/[alertId]", "page")
   revalidatePath("/dashboard/agents")
   revalidatePath("/dashboard/team")
 }
@@ -104,18 +114,21 @@ function toCentsOrNull(v: FormDataEntryValue | null): number | null | undefined 
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : undefined
 }
 
-export type LimitsState = { ok: boolean; error: string }
+export type LimitsState = { ok: boolean; error: string; modelLimitCents: number | null }
 
 // Set per-agent budget overrides + clearance level from the inline editor.
 export async function updateLimitsAction(_prev: LimitsState, form: FormData): Promise<LimitsState> {
   const agentId = String(form.get("agent_id") ?? "")
-  const owned = await ownedAgent(agentId)
-  if (!owned) return { ok: false, error: "Not authorized." }
+  const wallet = await requireSessionRole("admin")
+  const fail = (error: string) => ({ ok: false, error, modelLimitCents: _prev.modelLimitCents })
+  if (!wallet) return fail("Not authorized.")
+  const expected = originalModelLimit(form)
+  if (expected === undefined || !form.has("daily_token_budget_usd")) return fail(limitConflict)
 
   // Seat fields: empty string clears (holder removed / no auto-expiry).
   const holderRaw = String(form.get("holder") ?? "").trim()
   const expiresAt = parseEndOfDay(String(form.get("expires_at") ?? "").trim())
-  if (expiresAt === undefined) return { ok: false, error: "Expiry must be a valid date (YYYY-MM-DD)." }
+  if (expiresAt === undefined) return fail("Expiry must be a valid date (YYYY-MM-DD).")
 
   const budgets = {
     dailyTokenBudgetUsd: toCentsOrNull(form.get("daily_token_budget_usd")),
@@ -123,33 +136,37 @@ export async function updateLimitsAction(_prev: LimitsState, form: FormData): Pr
     perTransactionMaxUsd: toCentsOrNull(form.get("per_transaction_max_usd")),
     escalateOverUsd: toCentsOrNull(form.get("escalate_over_usd")),
   }
-  if (Object.values(budgets).some((v) => v === undefined)) {
-    return { ok: false, error: "Budgets must be blank (inherit) or a non-negative dollar amount." }
+  if (budgets.dailyTokenBudgetUsd === undefined || Object.values(budgets).some((v) => v === undefined)) {
+    return fail("Budgets must be blank (inherit) or a non-negative dollar amount.")
   }
 
-  await db.agent.update({
-    where: { id: agentId },
-    data: {
-      ...budgets,
-      holder: holderRaw ? holderRaw.slice(0, 120) : null,
-      expiresAt,
-    },
-  })
+  // Guard the entire edit, including the clearance write, with one comparison.
+  const saved = await withTenant(wallet.id, async tx => {
+    const result = await tx.agent.updateMany({
+      where: { id: agentId, walletId: wallet.id, dailyTokenBudgetUsd: expected },
+      data: {
+        ...budgets,
+        holder: holderRaw ? holderRaw.slice(0, 120) : null,
+        expiresAt,
+      },
+    })
+    if (result.count !== 1) return false
 
-  const clearance = Number(form.get("clearance") ?? "")
-  if (Number.isInteger(clearance) && clearance >= 1 && clearance <= 5) {
-    // RLS-scoped (SEC-3): AgentClearance is FORCE RLS — an unwrapped upsert
-    // would be rejected by the policy now that the table fails closed.
-    await withTenant(owned.wallet.id, (tx) =>
-      tx.agentClearance.upsert({
+    const clearance = Number(form.get("clearance") ?? "")
+    if (Number.isInteger(clearance) && clearance >= 1 && clearance <= 5) {
+      await tx.agentClearance.upsert({
         where: { agentId },
         update: { level: clearance },
-        create: { walletId: owned.wallet.id, agentId, level: clearance },
-      }),
-    )
-  }
+        create: { walletId: wallet.id, agentId, level: clearance },
+      })
+    }
+    return true
+  })
+  if (!saved) return fail(limitConflict)
 
   revalidatePath("/dashboard/agents")
   revalidatePath("/dashboard/team")
-  return { ok: true, error: "" }
+  revalidatePath("/dashboard/spend")
+  revalidatePath(`/dashboard/spend/runs/${encodeURIComponent(agentId)}`)
+  return { ok: true, error: "", modelLimitCents: budgets.dailyTokenBudgetUsd }
 }

@@ -19,6 +19,75 @@ A client with only one credential slot can send the seat key there instead, as
 forwards it, and pays the provider with the key stored under **Dashboard →
 Providers**. Two different seat keys in one request are refused.
 
+## Measure a scheduled run
+
+Generate a fresh lowercase UUIDv4 when the job starts. Send it in
+`x-sanction-run-id` on every metered gateway call from that invocation, including retries.
+Concurrent runs on the same seat should use different IDs. Sanction strips this
+header before forwarding a request. The ID groups calls and does not deduplicate them.
+
+After the job exits, read `GET /api/v1/gateway/runs/{runId}` with the same seat's
+`x-api-key`. Keep the launcher's exit status alongside the response. The launcher
+reports job completion. Sanction reports the linked model costs, reservation
+states and recorded gateway budget denials. A failed job can still incur costs.
+
+A 404 means the seat has no gateway evidence for that ID. If
+`accounting_complete` is false, the recorded amount can be partial or null.
+Retain the ID to check again after settlement. A denial-only receipt reports
+zero recorded model cost. Calls made without the header cannot be attributed
+retroactively from a daily spend total.
+
+### Unusual run costs
+
+Sanction flags a run when it costs at least twice the agent’s usual amount.
+It looks back through 29 earlier runs and takes the median of the most recent
+seven comparable runs. It needs at least three and a positive median. Each
+run in the comparison must have a settled call, complete accounting and no
+recorded gateway budget denial. Give each recurring job its own agent to
+keep unrelated workloads out of the comparison.
+
+Every 15 minutes, Sanction checks runs whose last settlement was between
+five minutes and one hour ago. A quiet period does not prove the job ended.
+Home shows the three most recent alerts from the past 24 hours. Open the
+linked receipt to check the current total, including any later calls.
+
+Slack installations subscribed to budget alerts before the run started
+receive at most one notification attempt per run. If delivery fails, check
+Home. Alerts leave the agent’s budget and permissions unchanged. Open the
+receipt in the wallet where the run was metered, even if the agent has moved.
+
+In a Slack alert, **Pause agent** opens a confirmation in Sanction.
+Confirming disables the agent’s key and revokes active execution tokens.
+Calls already in progress may finish. Use Agents to turn it back on.
+**Adjust budget** opens the daily model limit for all runs by that agent.
+Save a dollar amount or clear the field to use the wallet default. Only
+the current wallet owner or an admin can make changes. Opening a link
+does nothing to the agent, and a moved agent’s old receipt stays read-only.
+
+For rollback, disable the run-spikes schedule and retain the
+`gateway_run_spike` exclusion in the AI Spend query so these rows cannot
+displace connector alerts. Keep the alert receipt route or let it return
+404. Never redirect an old alert to the latest run.
+
+### Investigate a charge after a pause
+
+Open **Agents → Run receipts** for the agent in its own wallet. Owners and
+admins can see up to ten recent pause and resume commands across all runs.
+The first row is newest. Expand **Earlier commands** for prior receipts.
+A dashboard user ID identifies the signed-in account. For a management key,
+the receipt identifies only the dashboard or API channel.
+
+Each timestamp is the database time when Sanction recorded the command
+inside the transaction. The change becomes visible at commit. Repeating a
+pause records another command. The count covers execution tokens marked
+revoked by that command. Resuming leaves those tokens revoked.
+
+A new gateway call after a committed pause fails while the agent is off.
+A previously admitted call can still settle. A later charge alone cannot
+tell you when a provider accepted work. The history covers explicit dashboard
+and API commands since recording began. Automatic expiry and wallet freezes
+are separate controls.
+
 ## Anthropic (Python SDK)
 
 ```python
