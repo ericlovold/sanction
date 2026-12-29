@@ -23,10 +23,19 @@ export async function recordAgentControl(
 }
 
 export function recentAgentControls(walletId: string, agentId: string) {
-  return withTenant(walletId, tx => tx.agentControlReceipt.findMany({
-    where: { walletId, agentId },
-    orderBy: { ordinal: "desc" },
-    take: 10,
-    select: { id: true, recordedAt: true, active: true, source: true, actorUserId: true, tokensRevoked: true },
-  }))
+  return withTenant(walletId, async tx => {
+    // Vercel previews share the pre-deploy schema. Only the read is optional.
+    if (process.env.VERCEL_ENV === "preview") {
+      const [schema] = await tx.$queryRaw<{ ready: boolean }[]>`
+        SELECT to_regclass('"AgentControlReceipt"') IS NOT NULL AS ready
+      `
+      if (!schema.ready) return []
+    }
+    return tx.agentControlReceipt.findMany({
+      where: { walletId, agentId },
+      orderBy: { ordinal: "desc" },
+      take: 10,
+      select: { id: true, recordedAt: true, active: true, source: true, actorUserId: true, tokensRevoked: true },
+    })
+  })
 }

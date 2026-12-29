@@ -13,7 +13,7 @@ vi.mock("@/lib/db", () => ({ db: { agent: { findFirst: findAgent } } }))
 vi.mock("@/lib/rls", () => ({
   withTenant: (id: string, fn: (tx: unknown) => unknown) => {
     expect(id).toBe("w")
-    return fn({ agentControlReceipt: { findMany: getControls }, usageAlert: { findFirst: findAlert } })
+    return fn({ $queryRaw: async () => [{ ready: false }], agentControlReceipt: { findMany: getControls }, usageAlert: { findFirst: findAlert } })
   },
 }))
 vi.mock("@/components/run-controls", () => ({ RunControls: ({ intent }: { intent?: string }) => <div>Manage agent {intent}</div> }))
@@ -161,4 +161,14 @@ it("does not load another wallet's control history from a parent view", async ()
   findAgent.mockResolvedValueOnce({ name: "Seat", walletId: "child", wallet: { name: "Child" } })
   await render()
   expect(getControls).not.toHaveBeenCalled()
+})
+
+it("still renders a preview receipt before the control table is deployed", async () => {
+  vi.stubEnv("VERCEL_ENV", "preview")
+  try {
+    expect(await render()).toContain("Latest run")
+    expect(getControls).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllEnvs()
+  }
 })
