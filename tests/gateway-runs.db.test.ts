@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { generateApiKey } from "@/lib/apiKey"
 import { db } from "@/lib/db"
 import { getGatewayRuns } from "@/lib/gatewayRuns"
@@ -61,12 +61,42 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("gateway run receipts", () => 
 
     expect(await getGatewayRuns(walletId, agentId)).toEqual({
       runs: [{ runId, startedAt, denied: 2, pending: 1, released: 1, uncertain: 1, settled: 1,
+        execution: { ok: 0, errors: 0, failed: 0, attempted: 0, unknown: 4, lastError: null },
         complete: false, costUsd: 0.25,
         models: [{ provider: reservation.provider, model, calls: 1, tokensIn: 1, tokensOut: 1,
           cacheReadTokens: null, cacheWriteTokens: null, costUsd: 0.25 }] }],
       hasMore: false,
     })
     expect(await getGatewayRuns(randomUUID(), agentId)).toEqual({ runs: [], hasMore: false })
+  })
+
+  it("counts observations beyond the latest 20 calls and orders errors by response time", async () => {
+    const { agentId, sibling, reservation } = await fixture()
+    const runId = randomUUID()
+    const at = (ms: number) => new Date(Date.UTC(2026, 0, 1) + ms)
+    const call = { ...reservation, runId, createdAt: at(0), attemptedAt: at(1) }
+    await db.gatewayReservation.createMany({ data: [
+      { ...call, status: "released", responseAt: at(8), httpStatus: 302 },
+      { ...call, provider: "other", createdAt: at(2), attemptedAt: at(3), responseAt: at(6), httpStatus: 503 },
+      { ...call, failedAt: at(4) },
+      call,
+      { ...reservation, runId, status: "settled" },
+      ...Array.from({ length: 21 }, () => ({
+        ...call, createdAt: at(10), attemptedAt: at(11), responseAt: at(12), httpStatus: 204, status: "uncertain",
+      })),
+      { ...call, agentId: sibling, responseAt: at(15), httpStatus: 401 },
+      { ...call, runId: randomUUID(), responseAt: at(16), httpStatus: 403 },
+    ] })
+
+    const expected = { ok: 21, errors: 2, failed: 1, attempted: 1, unknown: 1, lastError: 302 }
+    const read = async () => (await getGatewayRuns(walletId, agentId, runId)).runs[0].execution
+    expect(await read()).toEqual(expected)
+    vi.stubEnv("VERCEL_ENV", "preview")
+    try {
+      expect(await read()).toEqual(expected)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it("groups linked calls by provider and model, preserving unknown cache totals", async () => {
@@ -111,7 +141,10 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("gateway run receipts", () => 
     expect(runs).toEqual(expect.arrayContaining([
       expect.objectContaining({ runId: missing, settled: 1, complete: false, costUsd: null }),
       expect.objectContaining({ runId: released, released: 1, complete: true, costUsd: 0 }),
-      expect.objectContaining({ runId: denied, denied: 1, complete: true, costUsd: 0 }),
+      expect.objectContaining({
+        runId: denied, denied: 1, complete: true, costUsd: 0,
+        execution: { ok: 0, errors: 0, failed: 0, attempted: 0, unknown: 0, lastError: null },
+      }),
     ]))
   })
 

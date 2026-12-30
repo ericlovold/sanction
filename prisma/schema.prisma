@@ -86,6 +86,7 @@ model Wallet {
   agents           Agent[]
   controlReceipts  AgentControlReceipt[]
   gatewayReservations GatewayReservation[]
+  runOutcomes      GatewayRunOutcome[]
   policy           Policy?
   credentials      CredentialVault[]
   clearances       AgentClearance[]
@@ -336,6 +337,23 @@ model AgentControlReceipt {
   wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
 
   @@index([walletId, agentId, ordinal])
+}
+
+// Dashboard reports on a gateway run. Corrections append and the greatest
+// ordinal wins. Separate from OutcomeEvent, which feeds business KPIs.
+model GatewayRunOutcome {
+  id          String   @id @default(cuid())
+  walletId    String
+  agentId     String
+  runId       String   @db.Uuid
+  ordinal     BigInt   @default(autoincrement())
+  recordedAt  DateTime @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)"))
+  status      String
+  actorUserId String?  // null for management-key sessions
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, agentId, runId, ordinal(sort: Desc)])
 }
 
 model Agent {

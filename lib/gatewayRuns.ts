@@ -16,6 +16,14 @@ export type GatewayRunModel = {
 
 export type GatewayRun = {
   models: GatewayRunModel[]
+  execution?: {
+    ok: number
+    errors: number
+    failed: number
+    attempted: number
+    unknown: number
+    lastError: number | null
+  }
   runId: string
   startedAt: Date
   settled: number
@@ -45,6 +53,14 @@ export async function getGatewayRuns(walletId: string, agentId: string, anchor?:
         CASE WHEN count(l."cacheWriteTokens") = count(l.id)
           THEN sum(l."cacheWriteTokens") END AS "cacheWriteTokens"
     ` : Prisma.sql`NULL::bigint AS "cacheReadTokens", NULL::bigint AS "cacheWriteTokens"`
+  // Pre-migration previews share production's database. Missing fields read as
+  // null through JSON there. Keep direct column reads on the production path.
+  const observations = process.env.VERCEL_ENV === "preview" ? Prisma.sql`
+    (to_jsonb(r)->>'attemptedAt')::timestamp AS "attemptedAt",
+    (to_jsonb(r)->>'responseAt')::timestamp AS "responseAt",
+    (to_jsonb(r)->>'httpStatus')::int AS "httpStatus",
+    (to_jsonb(r)->>'failedAt')::timestamp AS "failedAt"
+  ` : Prisma.sql`r."attemptedAt", r."responseAt", r."httpStatus", r."failedAt"`
   const rows = await db.$queryRaw<GatewayRun[]>`
     WITH events AS (
       SELECT "runId", "createdAt", false AS denial
@@ -65,8 +81,35 @@ export async function getGatewayRuns(walletId: string, agentId: string, anchor?:
       SELECT grouped.* FROM grouped ${anchorFilter}
       ORDER BY "startedAt" DESC, "runId"
       LIMIT ${pageSize + 1}
+    ), scoped AS (
+      SELECT a.*, r.id, r."agentId", r.provider, r.status, ${observations}
+      FROM recent a
+      LEFT JOIN "GatewayReservation" r ON r."runId" = a."runId"
+        AND r."walletId" = ${walletId} AND r."agentId" = ${agentId}
+    ), execution AS (
+      -- Count every reservation once, independent of accounting and timeline pagination.
+      SELECT "runId", jsonb_build_object(
+        'ok', count(*) FILTER (WHERE outcome = 'ok'),
+        'errors', count(*) FILTER (WHERE outcome = 'error'),
+        'failed', count(*) FILTER (WHERE outcome = 'failed'),
+        'attempted', count(*) FILTER (WHERE outcome = 'attempted'),
+        'unknown', count(id) FILTER (WHERE outcome = 'unknown'),
+        'lastError', (array_agg("httpStatus" ORDER BY "responseAt" DESC, id DESC)
+          FILTER (WHERE outcome = 'error'))[1]
+      ) AS execution
+      FROM (
+        SELECT "runId", id, "responseAt", "httpStatus", CASE
+          WHEN "responseAt" IS NOT NULL AND "httpStatus" BETWEEN 200 AND 299 THEN 'ok'
+          WHEN "responseAt" IS NOT NULL AND "httpStatus" IS NOT NULL THEN 'error'
+          WHEN "responseAt" IS NULL AND "failedAt" IS NOT NULL THEN 'failed'
+          WHEN "responseAt" IS NULL AND "attemptedAt" IS NOT NULL THEN 'attempted'
+          ELSE 'unknown'
+        END AS outcome
+        FROM scoped
+      ) observed
+      GROUP BY "runId"
     ), per_model AS (
-      SELECT a."runId", a."startedAt", a.denied, r.provider, l.model,
+      SELECT r."runId", r."startedAt", r.denied, r.provider, l.model,
         count(l.id) AS calls,
         sum(l."tokensIn") AS "tokensIn", sum(l."tokensOut") AS "tokensOut",
         ${cacheTotals},
@@ -78,13 +121,11 @@ export async function getGatewayRuns(walletId: string, agentId: string, anchor?:
           WHERE r.status = 'released' OR (r.status = 'settled' AND l.id IS NOT NULL)
         ) AS complete,
         sum(l."costUsd"::numeric) AS recorded
-      FROM recent a
-      LEFT JOIN "GatewayReservation" r ON r."runId" = a."runId"
-        AND r."walletId" = ${walletId} AND r."agentId" = ${agentId}
+      FROM scoped r
       LEFT JOIN "TokenLog" l ON l."gatewayReservationId" = r.id AND l."agentId" = r."agentId"
-      GROUP BY a."runId", a."startedAt", a.denied, r.provider, l.model
+      GROUP BY r."runId", r."startedAt", r.denied, r.provider, l.model
     )
-    SELECT "runId", "startedAt", denied,
+    SELECT "runId", "startedAt", denied, e.execution,
       sum(settled)::int AS settled, sum(pending)::int AS pending,
       sum(uncertain)::int AS uncertain, sum(released)::int AS released,
       bool_and(complete) AS complete,
@@ -95,8 +136,8 @@ export async function getGatewayRuns(walletId: string, agentId: string, anchor?:
         'cacheReadTokens', "cacheReadTokens", 'cacheWriteTokens', "cacheWriteTokens",
         'costUsd', recorded
       ) ORDER BY recorded DESC, provider, model) FILTER (WHERE calls > 0), '[]'::jsonb) AS models
-    FROM per_model
-    GROUP BY "runId", "startedAt", denied
+    FROM per_model JOIN execution e USING ("runId")
+    GROUP BY "runId", "startedAt", denied, e.execution
     ORDER BY "startedAt" DESC, "runId"
   `
   return { runs: rows.slice(0, pageSize), hasMore: rows.length > pageSize }
