@@ -179,27 +179,6 @@ it("still renders a preview receipt before the control table is deployed", async
   }
 })
 
-it("shows evidence for the selected run, including the difference between a response and settlement", async () => {
-  const at = new Date("2026-12-29T10:04:03.101Z")
-  const base = { createdAt: at, provider: "anthropic", model: "test" }
-  timeline.mockResolvedValueOnce({ hasMore: true, calls: [
-    { ...base, id: "refused", status: "denied" },
-    { ...base, id: "lost", status: "pending", attemptedAt: at, failedAt: at },
-    { ...base, id: "partial", status: "uncertain", attemptedAt: at, responseAt: at, httpStatus: 200 },
-    { ...base, id: "legacy", status: "settled", settledAt: at },
-  ] })
-  const html = await renderAlert("pause")
-  expect(timeline).toHaveBeenCalledWith("w", "a", runId)
-  expect(html).toContain("Latest 4 calls and decisions")
-  expect(html).toContain("Budget denied before dispatch")
-  expect(html).toContain("Its outcome is unknown")
-  expect(html).toContain("Response headers received")
-  expect(html).toContain("Final usage is unconfirmed")
-  expect(html).toContain("Dispatch timing unavailable")
-  expect(html.match(/Dispatch attempted/g)).toHaveLength(2)
-  expect(html).toContain('href="/dashboard/spend/runs/a?run=run-2"')
-})
-
 it("separates all admissions and HTTP responses from wallet reports across the history", async () => {
   const at = new Date("2026-12-30T10:12:00Z")
   const base = { startedAt: at, costUsd: 2, models: [], pending: 0, uncertain: 0, complete: true }
@@ -232,9 +211,33 @@ it("separates all admissions and HTTP responses from wallet reports across the h
 it("only offers reporting in the active wallet to administrators with an available store", async () => {
   expect(await render()).toContain("Report outcome")
   reports.mockResolvedValueOnce(null)
-  expect(await render()).not.toContain("Report outcome")
+  const preview = await render()
+  expect(preview).not.toContain("Report outcome")
+  expect(preview).toContain(">Unavailable</dd>")
+  expect(preview).not.toContain(">Unreported</dd>")
   findAgent.mockResolvedValueOnce({ name: "Seat", walletId: "child", wallet: { name: "Child" } })
   expect(await render()).not.toContain("Report outcome")
   session.mockResolvedValueOnce({ id: "w", name: "Team", isSession: true, role: "viewer" })
   expect(await render()).not.toContain("Report outcome")
+})
+
+it("shows evidence for the selected run, including the difference between a response and settlement", async () => {
+  const at = new Date("2026-12-29T10:04:03.101Z")
+  const base = { createdAt: at, provider: "anthropic", model: "test" }
+  timeline.mockResolvedValueOnce({ hasMore: true, calls: [
+    { ...base, id: "refused", status: "denied" },
+    { ...base, id: "lost", status: "pending", attemptedAt: at, failedAt: at },
+    { ...base, id: "partial", status: "uncertain", attemptedAt: at, responseAt: at, httpStatus: 200 },
+    { ...base, id: "legacy", status: "settled", settledAt: at },
+  ] })
+  const html = await renderAlert("pause")
+  expect(timeline).toHaveBeenCalledWith("w", "a", runId)
+  expect(html).toContain("Latest 4 calls and decisions")
+  expect(html).toContain("Budget denied before dispatch")
+  expect(html).toContain("Its outcome is unknown")
+  expect(html).toContain("Response headers received")
+  expect(html).toContain("Final usage is unconfirmed")
+  expect(html).toContain("Dispatch timing unavailable")
+  expect(html.match(/Dispatch attempted/g)).toHaveLength(2)
+  expect(html).toContain('href="/dashboard/spend/runs/a?run=run-2"')
 })
