@@ -46,7 +46,7 @@ export function BillingImportForm({ walletId, walletName, product }: { walletId:
   return <div className="space-y-3 rounded-lg border p-5">
     <label htmlFor="billing-file" className="block font-medium">Import a unified usage CSV into {walletName}</label>
     <input id="billing-file" ref={input} type="file" accept=".csv,text/csv" disabled={running} className="block text-sm" />
-    <p className="text-xs text-muted-foreground">The browser removes email addresses and principal IDs before upload. Only {billingProductNames[product]} rows are imported. Reimporting an export skips existing billing IDs.</p>
+    <p className="text-xs text-muted-foreground">Only the billing columns are uploaded: item ID, time, product, charge category, usage type, usage, currency, contracted price and model. Other columns, such as User Email and Principal ID, stay in your browser. Values in the uploaded columns are sent as written. Only {billingProductNames[product]} rows are imported. Reimporting an export skips existing billing IDs.</p>
     <button type="button" onClick={submit} disabled={running} className="rounded bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50">Import billing items</button>
     <p role="status" className="text-sm">{message}</p>
   </div>
