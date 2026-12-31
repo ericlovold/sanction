@@ -1,3 +1,4 @@
+import { getLauncherOutcomes, type LauncherOutcome } from "@/lib/launcherOutcome"
 import Link from "next/link"
 import { getRunOutcomes, type RunOutcome } from "@/lib/runOutcome"
 import { OutcomeForm } from "./OutcomeForm"
@@ -42,12 +43,13 @@ function ModelCosts({ run, previous }: { run: GatewayRun; previous?: GatewayRun 
   )
 }
 
-function Receipt({ run, comparison, previous, href, outcome, reportFor }: {
+function Receipt({ run, comparison, previous, href, outcome, launcher, reportFor }: {
   run: GatewayRun
   comparison?: string
   previous?: GatewayRun
   href?: string
   outcome?: RunOutcome | null
+  launcher?: LauncherOutcome
   reportFor?: { walletId: string; agentId: string }
 }) {
   return (
@@ -68,7 +70,7 @@ function Receipt({ run, comparison, previous, href, outcome, reportFor }: {
         {runCost(run.costUsd)}
         <span>{run.complete ? "Recorded cost" : "Incomplete accounting"}</span>
       </div>
-      <RunSignals run={run} outcome={outcome} />
+      <RunSignals run={run} outcome={outcome} launcher={launcher} />
       {reportFor && outcome !== null && (
         <OutcomeForm key={run.runId} {...reportFor} runId={run.runId} reported={!!outcome} />
       )}
@@ -132,8 +134,10 @@ export async function renderRunReceipts({
   const previous = history.find(comparable)
   const baseline = selected && runBaseline(selected, history)
   const manage = view.id === walletId && hasRole(view.role, "admin")
-  const [reports, events, timeline] = await Promise.all([
-    selected ? getRunOutcomes(walletId, agentId, runs.map(run => run.runId)) : null,
+  const runIds = runs.map(run => run.runId)
+  const [reports, launcherReports, events, timeline] = await Promise.all([
+    selected ? getRunOutcomes(walletId, agentId, runIds) : null,
+    selected ? getLauncherOutcomes(walletId, agentId, runIds) : null,
     agent && manage && (selected || requested === undefined) ? recentAgentControls(walletId, agentId) : [],
     selected ? getGatewayTimeline(walletId, agentId, selected.runId) : null,
   ])
@@ -176,7 +180,7 @@ export async function renderRunReceipts({
             )}
             <ul className="g-panel">
               <Receipt run={selected} previous={previous} comparison={compareRuns(selected, previous)}
-                outcome={outcomeFor(selected)} reportFor={agent && manage ? { walletId, agentId } : undefined} />
+                outcome={outcomeFor(selected)} launcher={launcherReports?.get(selected.runId)} reportFor={agent && manage ? { walletId, agentId } : undefined} />
             </ul>
             <p className="pol-hint mt-3">
               Times show the first gateway record for each run ID. Costs include recorded model usage only.
@@ -190,7 +194,7 @@ export async function renderRunReceipts({
             <section className="home-section">
               <h2 className="home-h2 mb-3">Earlier runs {hasMore && requested === undefined && <span>Showing the latest {runs.length} runs in total</span>}</h2>
               <ul className="g-panel">{history.map(run => (
-                <Receipt key={run.runId} run={run} outcome={outcomeFor(run)} href={agent
+                <Receipt key={run.runId} run={run} outcome={outcomeFor(run)} launcher={launcherReports?.get(run.runId)} href={agent
                   ? `/dashboard/spend/runs/${encodeURIComponent(agentId)}?run=${encodeURIComponent(run.runId)}`
                   : undefined} />
               ))}</ul>

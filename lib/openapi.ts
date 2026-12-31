@@ -1733,6 +1733,39 @@ export const spec = {
         },
       },
     },
+    "/gateway/runs/{runId}/outcome": {
+      post: {
+        operationId: "reportGatewayRunOutcome",
+        summary: "Record a launcher assessment for one run of the authenticated seat",
+        description: "Send up to 1 KiB of uncompressed JSON. The first report is immutable. Wallet reports take precedence on the receipt. This does not change accounting.",
+        security: [{ AgentApiKey: [] }],
+        parameters: [{ name: "runId", in: "path", required: true, schema: { type: "string", format: "uuid" }, description: "Lowercase UUIDv4 supplied in x-sanction-run-id." }],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: {
+            oneOf: [
+              ["completed", "verified_steps"], ["partial", "incomplete_steps"],
+              ["failed", "process_failed"], ["unknown", "unverified"],
+            ].map(([status, reason]) => ({
+              type: "object", additionalProperties: false, required: ["status", "reason"],
+              properties: { status: { type: "string", enum: [status] }, reason: { type: "string", enum: [reason] } },
+            })),
+          } } },
+        },
+        responses: {
+          "200": { description: "Recorded or already identical. Returns run_id, status and reason." },
+          "400": { description: "Invalid run ID or report" },
+          "401": { description: "Active agent API key required" },
+          "403": { description: "Wallet or ancestor frozen" },
+          "404": { description: "No matching gateway evidence for this agent" },
+          "409": { description: "A different launcher report was already recorded" },
+          "413": { description: "Report exceeds 1 KiB" },
+          "415": { description: "Uncompressed application/json required" },
+          "429": { description: "Rate limit reached (60 per minute per seat)" },
+          "503": { description: "Reporting unavailable" },
+        },
+      },
+    },
     "/tokens": {
       post: {
         operationId: "logTokenUsage",

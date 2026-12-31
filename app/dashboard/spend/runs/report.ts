@@ -17,10 +17,15 @@ export async function reportOutcome(_previous: string, form: FormData): Promise<
   if (typeof agentId !== "string" || !agentId || typeof runId !== "string" || !isRunId(runId) || !isOutcomeStatus(status)) {
     return "Choose an outcome for a valid run."
   }
-  const saved = await recordRunOutcome({
-    walletId: member.wallet.id, agentId, runId, status,
-    actorUserId: member.actor.type === "user" ? member.actor.userId : null,
-  })
+  let saved: boolean
+  try {
+    saved = await recordRunOutcome({
+      walletId: member.wallet.id, agentId, runId, status,
+      actorUserId: member.actor.type === "user" ? member.actor.userId : null,
+    })
+  } catch {
+    return "Could not confirm the save. Reload this receipt before trying again."
+  }
   if (!saved) return "Run unavailable. Reload this receipt and try again."
   revalidatePath("/dashboard/spend/runs/[agentId]", "page")
   revalidatePath("/dashboard/spend/alerts/[alertId]", "page")

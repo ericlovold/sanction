@@ -87,6 +87,7 @@ model Wallet {
   controlReceipts  AgentControlReceipt[]
   gatewayReservations GatewayReservation[]
   runOutcomes      GatewayRunOutcome[]
+  launcherOutcomes GatewayLauncherOutcome[]
   policy           Policy?
   credentials      CredentialVault[]
   clearances       AgentClearance[]
@@ -354,6 +355,20 @@ model GatewayRunOutcome {
   wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
 
   @@index([walletId, agentId, runId, ordinal(sort: Desc)])
+}
+
+// One immutable seat self-report. Never used as a dashboard review or KPI.
+model GatewayLauncherOutcome {
+  walletId   String
+  agentId    String
+  runId      String   @db.Uuid
+  recordedAt DateTime @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)"))
+  status     String
+  reason     String
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@id([walletId, agentId, runId])
 }
 
 model Agent {

@@ -27,7 +27,7 @@ export function OutcomeForm({ walletId, agentId, runId, reported }: Props) {
         <button className="g-btn g-btn-primary g-btn-sm" disabled={saving}>{saving ? "Saving…" : "Save outcome"}</button>
         <p role="status">{message}</p>
       </form>
-      <p className="pol-hint mt-2">The latest report appears on this receipt. Earlier reports are retained. Reporting leaves spend and policy unchanged.</p>
+      <p className="pol-hint mt-2">Your latest wallet report takes precedence. Earlier reports and the launcher result are retained. Reporting leaves spend and policy unchanged.</p>
     </details>
   )
 }

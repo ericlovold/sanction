@@ -49,3 +49,9 @@ it("does not claim success if the run cannot be recorded", async () => {
   expect(await report()).toMatch(/unavailable/)
   expect(refresh).not.toHaveBeenCalled()
 })
+
+it("keeps a failed save inline without leaking the database error or claiming success", async () => {
+  add.mockRejectedValueOnce(new Error("sensitive database detail"))
+  expect(await report()).toBe("Could not confirm the save. Reload this receipt before trying again.")
+  expect(refresh).not.toHaveBeenCalled()
+})

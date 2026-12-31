@@ -3,6 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest"
 import AlertReceipt from "@/app/dashboard/spend/alerts/[alertId]/page"
 import RunReceipts from "@/app/dashboard/spend/runs/[agentId]/page"
 
+const launcher = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/launcherOutcome", () => ({ getLauncherOutcomes: launcher }))
 const reports = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/runOutcome", () => ({ getRunOutcomes: reports }))
 const { session, findAlert, findAgent, getRuns, getControls, timeline, runId } = vi.hoisted(() => ({
@@ -25,6 +27,7 @@ vi.mock("@/lib/gatewayRuns", () => ({ getGatewayRuns: getRuns }))
 beforeEach(() => {
   vi.clearAllMocks()
   reports.mockResolvedValue(new Map())
+  launcher.mockResolvedValue(new Map())
   getControls.mockResolvedValue([])
   timeline.mockResolvedValue({ calls: [], hasMore: false })
   session.mockResolvedValue({ id: "w", name: "Team", isSession: true, role: "admin" })
@@ -240,4 +243,29 @@ it("shows evidence for the selected run, including the difference between a resp
   expect(html).toContain("Dispatch timing unavailable")
   expect(html.match(/Dispatch attempted/g)).toHaveLength(2)
   expect(html).toContain('href="/dashboard/spend/runs/a?run=run-2"')
+})
+
+it("shows launcher evidence across history and preserves an explicit wallet assessment", async () => {
+  const recordedAt = new Date("2026-12-30T10:12:13Z")
+  launcher.mockResolvedValueOnce(new Map([
+    [runId, { status: "completed", reason: "verified_steps", recordedAt }],
+    ["run-2", { status: "partial", reason: "incomplete_steps", recordedAt }],
+  ]))
+  reports.mockResolvedValueOnce(new Map([[runId, { status: "unknown", recordedAt }]]))
+  const html = await render(runId)
+  expect(launcher).toHaveBeenCalledTimes(1)
+  expect(html).toContain(">Unknown</dd>")
+  expect(html).toContain("Wallet report · 2026-12-30 10:12 UTC")
+  expect(html).toContain("Launcher report · Completed · 2026-12-30 10:12 UTC")
+  expect(html).toContain("Required checks passed")
+  expect(html).toContain(">Partially completed</dd>")
+  expect(html).toContain("Some required steps were incomplete")
+})
+
+it("allows an admin to assess a run independently after an automatic report", async () => {
+  launcher.mockResolvedValueOnce(new Map([[runId, { status: "failed", reason: "process_failed", recordedAt: new Date() }]]))
+  const html = await render(runId)
+  expect(html).toContain("Process failed")
+  expect(html).toContain("Report outcome")
+  expect(html).not.toContain("Update outcome")
 })
