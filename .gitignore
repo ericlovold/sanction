@@ -67,3 +67,6 @@ scripts/demo/.local-keys/
 
 # stray tool output (never repo content)
 /output/
+
+# production watch probe key store (raw sk_/pxy_ keys — never commit)
+scripts/watch/.keys*.json
