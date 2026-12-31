@@ -35,6 +35,29 @@ export async function getRunOutcomes(
   })
 }
 
+// Both writers must establish run membership under the same agent lock.
+export async function lockRunAgent(
+  tx: Prisma.TransactionClient, walletId: string, agentId: string, runId: string,
+) {
+  // Match getGatewayRuns, including runs with only a gateway budget denial.
+  const [run] = await tx.$queryRaw<{ apiKeyHash: string; isActive: boolean; expiresAt: Date | null }[]>`
+    SELECT "apiKeyHash", "isActive", "expiresAt" FROM "Agent"
+    WHERE id = ${agentId} AND "walletId" = ${walletId}
+      AND (EXISTS (
+        SELECT 1 FROM "GatewayReservation"
+        WHERE "walletId" = ${walletId} AND "agentId" = ${agentId} AND "runId" = ${runId}::uuid
+      ) OR EXISTS (
+        SELECT 1 FROM "AuthorizationRequest"
+        WHERE "agentId" = ${agentId} AND "runId" = ${runId}::uuid
+          AND status = 'denied' AND category = 'gateway' AND kind = 'tool' AND action = 'invoke'
+          AND "detailsJson"->>'code' = 'GATEWAY_BUDGET_EXCEEDED'
+          AND "detailsJson"->>'wallet_id' = ${walletId}
+      ))
+    FOR NO KEY UPDATE
+  `
+  return run
+}
+
 // Called after dashboard authorization. Hold the agent in its wallet through
 // insertion and serialize corrections before the database assigns ordinals.
 export async function recordRunOutcome(input: {
@@ -44,22 +67,7 @@ export async function recordRunOutcome(input: {
   if (!isRunId(runId) || !isOutcomeStatus(status)) return false
   return withTenant(walletId, async tx => {
     if (!await outcomesAvailable(tx)) return false
-    // Match getGatewayRuns, including runs with only a gateway budget denial.
-    const [run] = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM "Agent"
-      WHERE id = ${agentId} AND "walletId" = ${walletId}
-        AND (EXISTS (
-          SELECT 1 FROM "GatewayReservation"
-          WHERE "walletId" = ${walletId} AND "agentId" = ${agentId} AND "runId" = ${runId}::uuid
-        ) OR EXISTS (
-          SELECT 1 FROM "AuthorizationRequest"
-          WHERE "agentId" = ${agentId} AND "runId" = ${runId}::uuid
-            AND status = 'denied' AND category = 'gateway' AND kind = 'tool' AND action = 'invoke'
-            AND "detailsJson"->>'code' = 'GATEWAY_BUDGET_EXCEEDED'
-            AND "detailsJson"->>'wallet_id' = ${walletId}
-        ))
-      FOR NO KEY UPDATE
-    `
+    const run = await lockRunAgent(tx, walletId, agentId, runId)
     if (!run) return false
     await tx.gatewayRunOutcome.create({
       data: { walletId, agentId, runId, status, actorUserId },

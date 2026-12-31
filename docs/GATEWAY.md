@@ -37,6 +37,31 @@ Retain the ID to check again after settlement. A denial-only receipt reports
 zero recorded model cost. Calls made without the header cannot be attributed
 retroactively from a daily spend total.
 
+### Report the job result from a launcher
+
+After checking the job’s output, send one uncompressed JSON object (up to
+1 KiB) to `POST /api/v1/gateway/runs/{runId}/outcome` using the same active
+seat’s `x-api-key` and `Content-Type: application/json`. Use exactly two fields.
+
+| status | reason | When to report it |
+| --- | --- | --- |
+| `completed` | `verified_steps` | Required output and checks passed |
+| `partial` | `incomplete_steps` | Some output exists but steps were skipped or incomplete |
+| `failed` | `process_failed` | The process failed or was interrupted |
+| `unknown` | `unverified` | The result could not be established |
+
+For example, a process that exited successfully but skipped a required refresh
+can send `{"status":"partial","reason":"incomplete_steps"}`. Keep prompts,
+file contents and logs local. Exit zero alone cannot establish completion.
+
+The first write and identical retries return HTTP 200 with `run_id`, `status`
+and `reason`. A frozen wallet or ancestor blocks reporting with 403.
+A different result returns 409. A 404 means there is no matching
+gateway evidence for this seat, including when a job failed before making any
+calls. A recorded budget denial alone qualifies. Keep the original process
+exit and accounting even if delivery fails. Retry only the same report, never
+the model calls. The limit is 60 requests per minute per seat.
+
 ### Unusual run costs
 
 Sanction flags a run when it costs at least twice the agent’s usual amount.
@@ -100,6 +125,12 @@ Each tagged run shows three independent signals across the whole run.
 - **Outcome** starts as **Unreported**. Check the output and required steps.
   For example, a report built with stale inputs after a skipped refresh may
   warrant **Partially completed**, even if every model call settled.
+
+A **Launcher report** is the seat’s own assessment. Sanction records when it
+arrives. Anyone holding that seat key can report, so this is not independent
+verification. Existing runs without reports stay unreported. The latest
+**Wallet report** takes precedence, even when it says **Unknown**. The
+launcher assessment remains visible alongside it.
 
 On the selected receipt, an owner or admin in the agent’s wallet can choose
 **Report outcome** or **Update outcome**. **Unknown** explicitly records that
