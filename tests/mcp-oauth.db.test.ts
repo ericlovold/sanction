@@ -297,8 +297,13 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("MCP OAuth provider integratio
     const before = await other.rows()
     const response = await post("/oauth2/revoke", { ...other.credentials, token: first.tokens.refresh_token,
       ...(hint ? { token_type_hint: hint } : {}) })
+    // The guarantee: neither family is touched. On provider < 1.7.26 this
+    // revoke deleted the presenting client's own family (better-auth#12724).
     expect(await other.rows()).toEqual(before)
-    expect(response.status).toBe(200)
+    // Upstream's contract since 1.7.26: a non-owner presenting an already
+    // revoked token is refused; an active one gets an empty 200 (next test).
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: "invalid_request" })
     expect((await other.refresh()).status).toBe(200)
     expect((await first.refresh(current.refresh_token)).status).toBe(200)
   })
