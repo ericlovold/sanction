@@ -88,6 +88,26 @@ tell you when a provider accepted work. The history covers explicit dashboard
 and API commands since recording began. Automatic expiry and wallet freezes
 are separate controls.
 
+### Read a run receipt
+
+Each tagged run shows three independent signals across the whole run.
+
+- **Authorization** counts gateway reservations as admissions, including
+  holds later released. Budget denials appear separately. A run can have both.
+- **Execution** counts observed provider response headers by HTTP class.
+  Dispatch attempts, missing responses and calls without observations stay
+  separate. A stream can fail after a 2xx response.
+- **Outcome** starts as **Unreported**. Check the output and required steps.
+  For example, a report built with stale inputs after a skipped refresh may
+  warrant **Partially completed**, even if every model call settled.
+
+On the selected receipt, an owner or admin in the agent’s wallet can choose
+**Report outcome** or **Update outcome**. **Unknown** explicitly records that
+the result could not be established. The latest wallet report and its time
+appear on the receipt. Earlier reports are retained. Reports have no effect
+on policy, cost-per-outcome metrics or settlement. They describe the job as
+assessed at that time. Check again if more calls arrive.
+
 ### Read the execution timeline
 
 On a tagged run, expand a call to see what the gateway observed. The view

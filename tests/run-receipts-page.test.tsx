@@ -3,6 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest"
 import AlertReceipt from "@/app/dashboard/spend/alerts/[alertId]/page"
 import RunReceipts from "@/app/dashboard/spend/runs/[agentId]/page"
 
+const reports = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/runOutcome", () => ({ getRunOutcomes: reports }))
 const { session, findAlert, findAgent, getRuns, getControls, timeline, runId } = vi.hoisted(() => ({
   session: vi.fn(), findAlert: vi.fn(), findAgent: vi.fn(), getRuns: vi.fn(), getControls: vi.fn(), timeline: vi.fn(),
   runId: "12345678-1234-4123-8123-123456789abc",
@@ -22,6 +24,7 @@ vi.mock("@/lib/gatewayRuns", () => ({ getGatewayRuns: getRuns }))
 
 beforeEach(() => {
   vi.clearAllMocks()
+  reports.mockResolvedValue(new Map())
   getControls.mockResolvedValue([])
   timeline.mockResolvedValue({ calls: [], hasMore: false })
   session.mockResolvedValue({ id: "w", name: "Team", isSession: true, role: "admin" })
@@ -174,6 +177,48 @@ it("still renders a preview receipt before the control table is deployed", async
   } finally {
     vi.unstubAllEnvs()
   }
+})
+
+it("separates all admissions and HTTP responses from wallet reports across the history", async () => {
+  const at = new Date("2026-12-30T10:12:00Z")
+  const base = { startedAt: at, costUsd: 2, models: [], pending: 0, uncertain: 0, complete: true }
+  const observed = { ok: 21, errors: 0, lastError: null, failed: 0, attempted: 0, unknown: 0 }
+  getRuns.mockResolvedValueOnce({ hasMore: false, runs: [
+    { ...base, runId, settled: 21, released: 0, denied: 0, execution: observed },
+    { ...base, runId: "older", settled: 0, released: 1, denied: 0, execution: { ...observed, ok: 0, errors: 1, lastError: 401 } },
+    { ...base, runId: "denial", settled: 0, released: 0, denied: 1 },
+    { ...base, runId: "mixed", settled: 2, released: 0, denied: 1 },
+  ] })
+  reports.mockResolvedValueOnce(new Map([[runId, { status: "partial", recordedAt: at }]]))
+  const html = await render(runId)
+  expect(reports).toHaveBeenCalledWith("w", "a", [runId, "older", "denial", "mixed"])
+  for (const title of ["Authorization", "Execution", "Outcome"]) {
+    expect(html.split('>' + title + '</dt>')).toHaveLength(5)
+  }
+  expect(html).toContain("21 admitted")
+  expect(html).toContain("21 HTTP 2xx")
+  expect(html).toContain("Partially completed")
+  expect(html).toContain("Wallet report · 2026-12-30 10:12 UTC")
+  expect(html).toContain("Update outcome")
+  expect(html).toContain("HTTP 401")
+  expect(html).toContain("No calls admitted")
+  expect(html).toContain("2 admitted · 1 denied")
+  expect(html).toContain("Response unconfirmed")
+  expect(html.match(/Unreported/g)).toHaveLength(3)
+  expect(html.match(/name="run_id"/g)).toHaveLength(1)
+})
+
+it("only offers reporting in the active wallet to administrators with an available store", async () => {
+  expect(await render()).toContain("Report outcome")
+  reports.mockResolvedValueOnce(null)
+  const preview = await render()
+  expect(preview).not.toContain("Report outcome")
+  expect(preview).toContain(">Unavailable</dd>")
+  expect(preview).not.toContain(">Unreported</dd>")
+  findAgent.mockResolvedValueOnce({ name: "Seat", walletId: "child", wallet: { name: "Child" } })
+  expect(await render()).not.toContain("Report outcome")
+  session.mockResolvedValueOnce({ id: "w", name: "Team", isSession: true, role: "viewer" })
+  expect(await render()).not.toContain("Report outcome")
 })
 
 it("shows evidence for the selected run, including the difference between a response and settlement", async () => {
