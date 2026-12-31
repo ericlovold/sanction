@@ -575,12 +575,41 @@ model GatewayReservation {
 
   agent    Agent     @relation(fields: [agentId], references: [id])
   wallet   Wallet    @relation(fields: [walletId], references: [id])
+  providerLink ProviderCallLink?
   tokenLog TokenLog?
 
   @@index([settledAt])
   @@index([agentId, runId])
   @@index([agentId, status])
   @@index([walletId, status])
+}
+
+// Fixture adapter only. A provider reference must be bound before reports arrive.
+model ProviderCallLink {
+  reservationId String @id
+  walletId      String
+  source        String
+  externalRef   String @db.Uuid
+
+  reservation GatewayReservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  reports     ProviderAcknowledgement[]
+
+  @@unique([walletId, source, externalRef])
+}
+
+model ProviderAcknowledgement {
+  walletId    String
+  source      String
+  externalRef String   @db.Uuid
+  eventId     String   @db.Uuid
+  kind        String
+  sourceAt    DateTime
+  observedAt  DateTime @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)"))
+
+  link ProviderCallLink @relation(fields: [walletId, source, externalRef], references: [walletId, source, externalRef], onDelete: Cascade)
+
+  @@id([walletId, source, eventId])
+  @@index([walletId, source, externalRef, observedAt, eventId], map: "ProviderAcknowledgement_history_idx")
 }
 
 // Encrypted credential stored in vault — raw value never exposed directly

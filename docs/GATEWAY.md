@@ -132,6 +132,20 @@ Dispatch and response writes run in the background. Refresh to see late
 evidence. Older or interrupted calls may have missing stages. The timeline
 records no request bodies, response bodies, credentials or header values.
 
+### Rehearse a late provider report
+
+Run `RUN_DB_TESTS=1 npx vitest run tests/provider-acknowledgements.db.test.ts`
+against a disposable local Postgres database. The fixture binds a synthetic
+call to one external reference. The test delivers a completion after a
+lost response and checks that the original gateway and accounting records
+stay intact. Real providers have no inbound reporting endpoint.
+
+On a synthetic receipt, **Provider time** comes from the report and
+**Observed by Sanction** comes from the database clock at insertion.
+The newest ten observations appear per call. Event IDs break timestamp ties
+for display only. A report about a call cannot establish the outcome of the
+whole job. Conflicting outcomes or a truncated history leave the result open.
+
 ## Anthropic (Python SDK)
 
 ```python

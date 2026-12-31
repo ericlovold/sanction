@@ -11,6 +11,38 @@ function Stage({ at, label }: { at: Date; label: string }) {
   )
 }
 
+function ProviderReports({ call }: { call: GatewayCall }) {
+  const reports = call.acknowledgements
+  if (!reports?.length) return null
+  const terminal = new Set(reports.map(r => r.kind).filter(k => k !== "accepted"))
+  const note = terminal.size > 1
+    ? "Conflicting outcomes. The final result is unknown."
+    : call.moreReports ? "Earlier reports are hidden. The final result is unconfirmed."
+    : !terminal.size ? "Acceptance alone leaves the final result unknown." : null
+  return (
+    <section className="mt-4 border-t border-[var(--d-line)] pt-3">
+      <h3 className="font-semibold">Provider reports · Synthetic test</h3>
+      <p className="mt-1 break-all font-mono text-xs">{reports[0].source} · Reference {reports[0].externalRef}</p>
+      <p className="pol-hint mt-2">
+        {call.moreReports && `Latest ${reports.length} reports. `}Most recently observed first. The clocks may differ.
+      </p>
+      {note && <p className="mt-2 font-medium">{note}</p>}
+      <ol className="divide-y divide-current/10">
+        {reports.map(report => (
+          <li key={report.eventId} className="py-3 last:pb-0">
+            <strong className="capitalize">{report.kind}</strong>
+            <p className="mb-2 break-all font-mono text-xs">Event {report.eventId}</p>
+            <ul className="ml-1">
+              <Stage at={report.sourceAt} label="Provider time" />
+              <Stage at={report.observedAt} label="Observed by Sanction" />
+            </ul>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
 function Call({ call, expand }: { call: GatewayCall; expand: boolean }) {
   const denied = call.status === "denied"
   const released = call.status === "released"
@@ -32,10 +64,13 @@ function Call({ call, expand }: { call: GatewayCall; expand: boolean }) {
         {accounted && call.settledAt && <Stage at={call.settledAt} label={label} />}
       </ol>
       {!denied && !call.attemptedAt && <p className="pol-hint mt-2">Dispatch timing unavailable for this call.</p>}
-      {call.failedAt && <p className="pol-hint mt-2">The provider may have received the request. Its outcome is unknown.</p>}
+      {call.failedAt && <p className="pol-hint mt-2">{call.acknowledgements?.length
+        ? "The gateway received no headers. The provider reported separately."
+        : "The provider may have received the request. Its outcome is unknown."}</p>}
       {!denied && !accounted && !call.failedAt && (
         <p className="pol-hint mt-2">Final usage is unconfirmed. The reservation may still count against the budget.</p>
       )}
+      <ProviderReports call={call} />
     </details>
   )
 }
