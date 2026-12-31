@@ -1,6 +1,7 @@
 import Link from "next/link"
 import { getViewWallet } from "@/lib/session"
 import { hasRole } from "@/lib/roles"
+import { withTenant } from "@/lib/rls"
 import { ClaudeCodeSeat } from "@/components/claude-code-seat"
 import { CLAUDE_CODE_GATED } from "@/lib/claudeCodePlugin"
 
@@ -18,13 +19,17 @@ export default async function ClaudeCodeConnectPage() {
       <Link className="inline-block rounded bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" href={`/login?next=${encodeURIComponent(PATH)}`}>Sign in or create a wallet</Link>
     </div>
   }
+  const admin = hasRole(wallet.role, "admin")
+  // The gateway pays for a seat with this wallet's stored key (SEC-3: the vault is FORCE RLS).
+  const anthropic = admin && await withTenant(wallet.id, (tx) =>
+    tx.credentialVault.findFirst({ where: { walletId: wallet.id, label: "provider:anthropic", revokedAt: null }, select: { id: true } }))
   return <div className="home" style={{ maxWidth: 820 }}>
     <Link href="/dashboard/connect" className="home-link">Back to developer tools</Link>
     <h1 className="home-title mt-3">Approvals for Claude Code</h1>
     <p className="home-sub">Pause risky shell commands in Claude Code until someone in {wallet.name} approves the exact command.</p>
     <p className="mt-3 text-sm">The plugin pauses {CLAUDE_CODE_GATED.map((command, index) => <span key={command}>{index > 0 && (index === CLAUDE_CODE_GATED.length - 1 ? " and " : ", ")}<code>{command}</code></span>)}. Everything else runs as usual.</p>
-    {hasRole(wallet.role, "admin")
-      ? <ClaudeCodeSeat />
+    {admin
+      ? <ClaudeCodeSeat anthropicConnected={Boolean(anthropic)} />
       : <p className="g-panel home-section p-5 text-sm">Ask a wallet admin to create a dedicated seat and send you its key. Your viewer role cannot create seats.</p>}
     <section className="g-panel home-section space-y-2 p-5">
       <h2 className="home-h2">Limits</h2>
