@@ -42,6 +42,18 @@ describe("public homepage", () => {
     expect(guide.some(line => line.startsWith("| Claude |") && /redemption/.test(line))).toBe(true)
   })
 
+  it("does not sell a full resume loop for hosts whose tests are still pending", () => {
+    const lead = HEROES.inbox.lead
+    expect(lead).toContain("Claude")
+    expect(lead).toContain("Cursor")
+    expect(lead).toContain("Codex")
+    expect(lead).not.toMatch(/it resumes with a one-use permission/i)
+    for (const host of HOSTS) {
+      if (host.tone === "pending") expect(host.status, host.name).toMatch(/in testing/i)
+      if (host.tone === "verified") expect(host.status, host.name).not.toMatch(/in testing|pending|preview/i)
+    }
+  })
+
   it("ships no placeholder, and no founder section until the note is written", async () => {
     const { html } = await render()
     expect(html).not.toContain("Why Sanction exists")

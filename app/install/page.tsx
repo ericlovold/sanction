@@ -4,7 +4,7 @@ import "../brand.css"
 import { brandFontVars } from "../brand-fonts"
 
 export const metadata: Metadata = {
-  title: "Sanction connectors — Claude, Cursor, Codex, Grok, ChatGPT and Slack",
+  title: "Sanction connectors: Claude, Cursor, Codex, Grok, ChatGPT and Slack",
   description:
     "Find setup steps and listing availability for your AI host. Connect a host to request approval, or add Slack to review requests.",
 }
@@ -27,20 +27,20 @@ const surfaces = [
   {
     id: "cursor",
     name: "Cursor",
-    status: "Community listing outside the official Cursor Marketplace",
+    status: "Community listing, not the official Marketplace · full loop in testing",
     href: "/docs/connect#host=cursor&step=connect",
     linkLabel: "Cursor connection steps →",
     directory: { href: "https://cursor.directory/plugins/sanction", label: "View community plugin on Cursor Directory →" },
     steps: [
       "Merge this into .cursor/mcp.json or ~/.cursor/mcp.json, keeping any existing servers:",
       `{ "mcpServers": { "sanction": { "url": "${APPROVALS_URL}" } } }`,
-      "Use Cursor's authentication control when prompted. This connects the approvals endpoint with OAuth. The separate community plugin uses an agent key for the full wallet.",
+      "Use Cursor's authentication control when prompted. This is the OAuth path for the approvals endpoint. The separate community plugin uses an agent key for the full wallet. The full approval loop is in testing.",
     ],
   },
   {
     id: "codex",
     name: "Codex",
-    status: "Custom MCP connection — host lifecycle test pending",
+    status: "Custom MCP connection · in testing",
     href: "/docs/chatgpt-codex",
     linkLabel: "Codex setup and disconnect →",
     steps: [
@@ -65,7 +65,7 @@ const surfaces = [
   {
     id: "slack",
     name: "Slack",
-    status: "Add to Slack is live — Slack Marketplace submission is not complete",
+    status: "Add to Slack is live. Slack Marketplace submission is not complete",
     href: "/slack",
     linkLabel: "Sanction for Slack →",
     steps: [
