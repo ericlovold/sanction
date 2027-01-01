@@ -37,9 +37,12 @@ it.each([
   const html = renderToStaticMarkup(await AiSpendPage({ searchParams: Promise.resolve({}) }))
   expect(html).toContain("One person passed the daily spend line")
   expect(html).toContain("$100.00")
-  for (const path of ["/dashboard/usage/cursor", "/dashboard/usage/grok-bot"]) {
-    expect(html.includes(`href="${path}"`)).toBe(isSession)
-  }
+  expect(html).toContain("Preview")
+  expect(html).toContain("Connector totals have not been validated against live provider keys")
+  expect(html).toContain("The Cursor Admin API requires a Cursor Enterprise plan")
+  expect(html).toContain("Import a Cursor usage CSV")
+  expect(html).toContain('href="/dashboard/usage/cursor"')
+  expect(html.includes('href="/dashboard/usage/grok-bot"')).toBe(isSession)
   for (const value of ["person@example.test", "$72.00", "$50.00", "$63.00", "$11.00", "98,765,432 cache reads", "4,321 requests", "sync@example.test", "View sources for this day"]) {
     expect(html.includes(value)).toBe(privateDetails)
   }

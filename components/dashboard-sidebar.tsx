@@ -18,6 +18,11 @@ type Item = {
   also?: string[]
   // Shown in the phone tab bar, which has room for five.
   tab?: boolean
+  // Surfaces not yet validated live. Matches the page-level Preview label.
+  preview?: boolean
+  // Match href and `also` exactly. Use when a neighbor owns nested paths
+  // (Usage vs Tool billing under /dashboard/usage/*).
+  exact?: boolean
 }
 
 // Minimal inline icons (no icon-lib dependency).
@@ -39,7 +44,8 @@ const primary: Item[] = [
 ]
 
 const secondary: Item[] = [
-  { href: "/dashboard/usage", label: "Usage", icon: ICON.usage, also: ["/dashboard/connect", "/dashboard/ai-spend", "/dashboard/spend"] },
+  { href: "/dashboard/usage", label: "Usage", icon: ICON.usage, also: ["/dashboard/connect", "/dashboard/spend"], exact: true },
+  { href: "/dashboard/ai-spend", label: "Tool billing", icon: ICON.usage, preview: true, also: ["/dashboard/usage/cursor", "/dashboard/usage/grok-bot"] },
   { href: "/dashboard/policy", label: "Policy", icon: ICON.policy },
   { href: "/dashboard/audit", label: "Activity", icon: ICON.activity, tab: true },
 ]
@@ -54,7 +60,9 @@ const settings: Item = {
 
 function isActive(pathname: string, item: Item): boolean {
   if (item.href === "/dashboard") return pathname === item.href
-  return [item.href, ...(item.also ?? [])].some((p) => pathname.startsWith(p))
+  return [item.href, ...(item.also ?? [])].some((p) =>
+    item.exact ? pathname === p : pathname === p || pathname.startsWith(`${p}/`)
+  )
 }
 
 function NavLink({ item, active, pending }: { item: Item; active: boolean; pending: number }) {
@@ -70,6 +78,7 @@ function NavLink({ item, active, pending }: { item: Item; active: boolean; pendi
         <path d={item.icon} />
       </svg>
       <span>{item.label}</span>
+      {item.preview && <span className="dash-preview">Preview</span>}
       {showCount && (
         <span className="dash-count">
           {pending}
